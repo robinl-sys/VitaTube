@@ -159,6 +159,8 @@ const char *youtube_quality_label(void);
 void youtube_cycle_quality(void);
 int youtube_autoplay(void);
 void youtube_toggle_autoplay(void);
+int youtube_rear_touch(void);
+void youtube_toggle_rear_touch(void);
 void youtube_save_config(void);
 
 #endif

@@ -20,6 +20,7 @@ static char auth_username[64];
 static AuthSession s_oauth_session;
 static unsigned int max_quality = 720;
 static int autoplay_enabled = 1;
+static int rear_touch_enabled = 1;
 
 #define MAX_LOCAL_SUBS 32
 #define MAX_LOCAL_RATINGS 64
@@ -410,6 +411,11 @@ static void load_config(void)
             int a = 1;
             if (sscanf(line + 9, "%d", &a) == 1) {
                 autoplay_enabled = (a != 0);
+            }
+        } else if (strncmp(line, "rear_touch=", 11) == 0) {
+            int r = 1;
+            if (sscanf(line + 11, "%d", &r) == 1) {
+                rear_touch_enabled = (r != 0);
             }
         } else if (strncmp(line, "lang=", 5) == 0) {
             char lbuf[16];
@@ -1178,6 +1184,16 @@ void youtube_toggle_autoplay(void)
     autoplay_enabled = !autoplay_enabled;
 }
 
+int youtube_rear_touch(void)
+{
+    return rear_touch_enabled;
+}
+
+void youtube_toggle_rear_touch(void)
+{
+    rear_touch_enabled = !rear_touch_enabled;
+}
+
 void youtube_save_config(void)
 {
     mkdir("ux0:data/VitaTube", 0777);
@@ -1194,6 +1210,7 @@ void youtube_save_config(void)
     }
     fprintf(file, "max_quality=%u\n", max_quality);
     fprintf(file, "autoplay=%d\n", autoplay_enabled ? 1 : 0);
+    fprintf(file, "rear_touch=%d\n", rear_touch_enabled);
     fprintf(file, "lang=%s\n", i18n_get_mode_code());
     fclose(file);
     vt_log(VT_LOG_INFO, "[Config] Guardado quality=%up autoplay=%d lang=%s",

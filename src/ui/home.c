@@ -36,6 +36,13 @@
 #define SHELF_CARD_W 206.0f
 #define SHELF_CARD_H 270.0f
 #define SHELF_PITCH_X 220.0f
+/* The video grid is one tall page: rows of CARD_PITCH_Y, with the Shorts shelf
+ * (if any) after the first row. GRID_ORIGIN is its screen y when unscrolled. */
+#define GRID_ORIGIN 88.0f
+#define GRID_VIEW_H 426.0f
+#define SHELF_BLOCK_H 376.0f
+#define ROW_VISIBLE_H 310.0f
+#define SHELF_VISIBLE_H 370.0f
 #define SIDEBAR_ITEMS 6
 #define ONLINE_VIDEO_CAPACITY 96
 #define FEED_FETCH_CAPACITY 24
@@ -159,6 +166,8 @@ static void free_button_icons(void)
 static unsigned int selected_row;
 static unsigned int selected_column;
 static unsigned int content_offset;
+static float scroll_px;    /* current position in the grid page */
+static float scroll_vel;   /* pixels per frame, for the fling after a drag */
 static unsigned int selected_sidebar;
 static unsigned int active_view;
 static unsigned int selected_setting = 0;
@@ -2573,6 +2582,8 @@ static void update_startup_loading(void)
                 }
                 online_video_count -= drop;
                 content_offset -= drop;
+                scroll_px -= (float)(drop / CARD_COLUMNS) * CARD_PITCH_Y;
+                if (scroll_px < 0.0f) scroll_px = 0.0f;
                 if (startup_thumbnail_index >= drop) {
                     startup_thumbnail_index -= drop;
                 } else {
@@ -2607,9 +2618,9 @@ static void update_startup_loading(void)
                     startup_worker_state = 3;
                 }
                 if (home_more_auto_scroll_pending &&
-                    content_offset + CARD_ROWS * CARD_COLUMNS < online_video_count) {
-                    content_offset += CARD_COLUMNS;
-                    selected_row = CARD_ROWS - 1;
+                    content_offset + (selected_row + 1) * CARD_COLUMNS < online_video_count) {
+                    content_offset += (selected_row + 1) * CARD_COLUMNS;
+                    selected_row = 0;
                     status_message = i18n_str(STR_MORE_LOADED);
                 }
             } else if (home_more_auto_scroll_pending) {
@@ -3455,17 +3466,74 @@ static void open_home_short_at(unsigned int short_idx)
     start_shorts_prefetch();
 }
 
+static int shelf_exists(void)
+{
+    if (home_shorts_count == 0) return 0;
+    if (search_results_active) return 1;
+    return (active_view == 0 || active_view == 2);
+}
+
+static int shelf_focused(void)
+{
+    return has_home_shorts_shelf() && selected_row == 1;
+}
+
+/* absolute row of the focused card (not meaningful while the shelf is focused) */
+static unsigned int focus_row(void)
+{
+    return content_offset / CARD_COLUMNS + selected_row;
+}
+
+static void set_focus_row(unsigned int row)
+{
+    content_offset = row * CARD_COLUMNS;
+    selected_row = 0;
+}
+
+static void set_focus_shelf(void)
+{
+    content_offset = 0;
+    selected_row = 1;
+}
+
+static unsigned int grid_total(void)
+{
+    if (search_results_active) return search_video_count;
+    if (active_view == 3) return subs_video_count;
+    if (active_view == 4) return history_count();
+    return online_video_count;
+}
+
+static unsigned int grid_rows(void)
+{
+    return (grid_total() + CARD_COLUMNS - 1) / CARD_COLUMNS;
+}
+
+/* position of a row within the page */
+static float row_top(unsigned int row)
+{
+    float y = (float)row * CARD_PITCH_Y;
+    if (row > 0 && shelf_exists()) y += SHELF_BLOCK_H;
+    return y;
+}
+
 static float grid_row_y(unsigned int row)
 {
-    float y = 88.0f + (float)row * CARD_PITCH_Y;
-    if (selected_row == 1) y -= has_home_shorts_shelf() ? 284.0f : 208.0f;
-    return y;
+    return GRID_ORIGIN + row_top(row) - scroll_px;
 }
 
 /* y of the "Shorts" header of the home shelf, which follows the first row */
 static float shelf_top(void)
 {
-    return grid_row_y(1);
+    return GRID_ORIGIN + CARD_PITCH_Y - scroll_px;
+}
+
+static float scroll_limit(void)
+{
+    unsigned int rows = grid_rows();
+    float height = rows ? row_top(rows - 1) + CARD_PITCH_Y : 0.0f;
+    if (shelf_exists() && rows < 2) height = CARD_PITCH_Y + SHELF_BLOCK_H;
+    return height > GRID_VIEW_H ? height - GRID_VIEW_H : 0.0f;
 }
 
 static void draw_home_shorts_shelf(void)
@@ -3488,7 +3556,7 @@ static void draw_home_shorts_shelf(void)
         float sy = hy + 28.0f;
         float sw = SHELF_CARD_W;
         float sh = SHELF_CARD_H;
-        int is_sel = (!sidebar_active && selected_row == 1 && selected_column == c);
+        int is_sel = (!sidebar_active && shelf_focused() && selected_column == c);
 
         if (is_sel) {
             draw_rounded_outline(sx - 3.0f, sy - 3.0f, sw + 6.0f, sh + 6.0f, 11.0f, 2.5f,
@@ -3560,9 +3628,9 @@ static void draw_card(unsigned int row, unsigned int column)
     const float x = GRID_X + column * CARD_PITCH_X;
     const float y = grid_row_y(row);
     const unsigned int selected =
-        row == selected_row && column == selected_column && !sidebar_active;
+        !shelf_focused() && row == focus_row() && column == selected_column && !sidebar_active;
 
-    unsigned int video_index = content_offset + row * CARD_COLUMNS + column;
+    unsigned int video_index = row * CARD_COLUMNS + column;
     const unsigned int remote_view = active_view <= 2;
     const unsigned int is_subs_view = (active_view == 3 && !search_results_active);
     const unsigned int is_history_view = (active_view == 4 && !search_results_active);
@@ -4318,6 +4386,7 @@ typedef enum {
 
 static struct {
     int down, dragging, scrolled;
+    int axis;   /* 0 undecided, 1 vertical, 2 horizontal */
     int x0, y0, x, y, anchor_y;
     unsigned int frame;
 } s_gesture;
@@ -4334,7 +4403,8 @@ static Gesture gesture_update(const SceTouchData *touch, int *tap_x, int *tap_y)
         int y = touch->report[0].y / 2;
         if (!s_gesture.down) {
             s_gesture.down = 1;
-            s_gesture.dragging = s_gesture.scrolled = 0;
+            s_gesture.scrolled = s_gesture.axis = 0;
+            s_gesture.dragging = fabsf(scroll_vel) > 2.0f;
             s_gesture.x0 = x;
             s_gesture.y0 = s_gesture.anchor_y = y;
         }
@@ -4342,8 +4412,11 @@ static Gesture gesture_update(const SceTouchData *touch, int *tap_x, int *tap_y)
         s_gesture.y = y;
         if (abs(x - s_gesture.x0) > TOUCH_SLOP || abs(y - s_gesture.y0) > TOUCH_SLOP) {
             s_gesture.dragging = 1;
+            if (!s_gesture.axis) {
+                s_gesture.axis = abs(y - s_gesture.y0) >= abs(x - s_gesture.x0) ? 1 : 2;
+            }
         }
-        if (s_gesture.dragging && abs(y - s_gesture.y0) >= abs(x - s_gesture.x0)) {
+        if (s_gesture.axis == 1) {
             if (s_gesture.anchor_y - y >= TOUCH_STEP) {
                 s_gesture.anchor_y -= TOUCH_STEP;
                 s_gesture.scrolled = 1;
@@ -4366,52 +4439,166 @@ static Gesture gesture_update(const SceTouchData *touch, int *tap_x, int *tap_y)
         return GESTURE_TAP;
     }
     int dx = s_gesture.x - s_gesture.x0;
-    if (!s_gesture.scrolled && abs(dx) >= TOUCH_SWIPE &&
-        abs(dx) > 2 * abs(s_gesture.y - s_gesture.y0)) {
+    if (s_gesture.axis == 2 && abs(dx) >= TOUCH_SWIPE) {
         return dx < 0 ? GESTURE_SWIPE_LEFT : GESTURE_SWIPE_RIGHT;
     }
     return GESTURE_NONE;
 }
 
-/* Scroll the video grid by one row without wrapping around at either end.
- * step > 0 goes further down the list. */
-static void scroll_grid(int step)
+static float item_top(int item)
 {
-    unsigned int total = search_results_active ? search_video_count :
-        (active_view == 3 ? subs_video_count :
-        (active_view == 4 ? history_count() : online_video_count));
-    int home = active_view == 0 && !search_results_active;
+    return item < 0 ? CARD_PITCH_Y : row_top((unsigned int)item);
+}
 
-    sidebar_active = 0;
-    if (step > 0) {
-        if (has_home_shorts_shelf() && selected_row == 0) {
-            selected_row = 1;
-            if (selected_column >= home_shorts_count) selected_column = 0;
-        } else if (content_offset + CARD_COLUMNS < total) {
-            content_offset += CARD_COLUMNS;
-            selected_row = 0;
-            if (home && content_offset + (CARD_ROWS + 2) * CARD_COLUMNS >= online_video_count) {
-                start_home_more_request();
-            }
-        } else if (home && total > 0) {
-            home_more_auto_scroll_pending = 1;
-            start_home_more_request();
-            status_message = i18n_str(STR_LOADING_MORE);
+static float item_height(int item)
+{
+    return item < 0 ? SHELF_VISIBLE_H : ROW_VISIBLE_H;
+}
+
+/* item: a row number, or -1 for the Shorts shelf */
+static int focused_item(void)
+{
+    return shelf_focused() ? -1 : (int)focus_row();
+}
+
+/* After scrolling by touch, move the selection onto something on screen. */
+static void keep_focus_visible(void)
+{
+    int current = focused_item();
+    float top = item_top(current);
+    if (top >= scroll_px - 40.0f &&
+        top + item_height(current) <= scroll_px + GRID_VIEW_H + 40.0f) return;
+
+    float middle = scroll_px + GRID_VIEW_H * 0.5f;
+    float best_distance = 1.0e9f;
+    int best = current;
+    for (int item = shelf_exists() ? -1 : 0; item < (int)grid_rows(); ++item) {
+        float distance = fabsf(item_top(item) + item_height(item) * 0.5f - middle);
+        if (distance < best_distance) {
+            best_distance = distance;
+            best = item;
         }
-    } else if (selected_row > 0) {
-        selected_row = 0;
-    } else if (content_offset >= CARD_COLUMNS) {
-        content_offset -= CARD_COLUMNS;
-        if (has_home_shorts_shelf()) selected_row = 1;
     }
-    if (selected_row == 0 && selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
-    thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+    if (best < 0) {
+        set_focus_shelf();
+        if (selected_column >= home_shorts_count) selected_column = home_shorts_count - 1;
+    } else {
+        set_focus_row((unsigned int)best);
+        if (selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
+        if (content_offset + selected_column >= grid_total()) selected_column = 0;
+    }
+}
+
+/* Runs once per frame while a video grid is shown: finger drag and fling, rear
+ * pad, and gliding to the selection after it was moved with the buttons. */
+static void update_grid_scroll(const SceTouchData *touch_back)
+{
+    static unsigned int last_frame, more_requested_for;
+    static int last_list = -1, last_item, follow, tracking, last_y;
+    int list = (int)active_view * 2 + (search_results_active ? 1 : 0);
+    int item = focused_item();
+    int manual = 0;
+
+    if (list != last_list) {
+        scroll_px = 0.0f;
+        scroll_vel = 0.0f;
+        follow = 1;
+        last_list = list;
+        more_requested_for = 0;
+    } else if (item != last_item) {
+        follow = 1;
+        scroll_vel = 0.0f;
+    }
+    if (last_frame + 1 != anim_tick) {
+        scroll_vel = 0.0f;
+        tracking = 0;
+        previous_back_touch_y = -1;
+    }
+    last_frame = anim_tick;
+
+    if (s_gesture.down && s_gesture.frame == anim_tick) {
+        if (s_gesture.axis == 1) {
+            if (!tracking) {
+                tracking = 1;
+                last_y = s_gesture.y;
+                more_requested_for = 0;
+            }
+            float delta = (float)(last_y - s_gesture.y);
+            last_y = s_gesture.y;
+            scroll_px += delta;
+            scroll_vel = scroll_vel * 0.4f + delta * 0.6f;
+            follow = 0;
+            manual = 1;
+            sidebar_active = 0;
+        } else {
+            scroll_vel = 0.0f;
+        }
+    } else {
+        tracking = 0;
+        if (fabsf(scroll_vel) > 0.5f) {
+            scroll_px += scroll_vel;
+            scroll_vel *= 0.95f;
+            manual = 1;
+        } else {
+            scroll_vel = 0.0f;
+        }
+    }
+
+    if (touch_back && touch_back->reportNum > 0) {
+        int back_y = touch_back->report[0].y;
+        if (previous_back_touch_y >= 0 && back_y != previous_back_touch_y) {
+            scroll_px += (float)(back_y - previous_back_touch_y);
+            scroll_vel = 0.0f;
+            follow = 0;
+            manual = 1;
+        }
+        previous_back_touch_y = back_y;
+    } else {
+        previous_back_touch_y = -1;
+    }
+
+    float limit = scroll_limit();
+    if (scroll_px >= limit) {
+        scroll_px = limit;
+        scroll_vel = 0.0f;
+    }
+    if (scroll_px <= 0.0f) {
+        scroll_px = 0.0f;
+        scroll_vel = 0.0f;
+    }
+
+    if (manual) {
+        keep_focus_visible();
+        if (active_view == 0 && !search_results_active && online_video_count > 0 &&
+            scroll_px > limit - 2.0f * CARD_PITCH_Y && more_requested_for != online_video_count) {
+            more_requested_for = online_video_count;
+            start_home_more_request();
+        }
+        if (fabsf(scroll_vel) > 3.0f) thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+    } else if (follow) {
+        float top = item_top(item);
+        float target = scroll_px;
+        if (top < target) target = top;
+        else if (top + item_height(item) > target + GRID_VIEW_H) {
+            target = top + item_height(item) - GRID_VIEW_H;
+        }
+        if (item == 0) target = 0.0f;
+        if (target > limit) target = limit;
+        if (fabsf(target - scroll_px) < 1.5f) {
+            scroll_px = target;
+            follow = 0;
+        } else {
+            scroll_px += (target - scroll_px) * 0.3f;
+        }
+    }
+    last_item = focused_item();
 }
 
 void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouchData *touch_back)
 {
     ++anim_tick;
     thumb_decoded_this_frame = 0;
+    if (!youtube_rear_touch()) touch_back = NULL;
     if (touch_wait_release) {
         if (!touch || touch->reportNum == 0) {
             touch_wait_release = 0;
@@ -6400,65 +6587,55 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
     } else {
         if (active_view == 5) {
             if (pressed & SCE_CTRL_UP) {
-                selected_setting = selected_setting == 0 ? 5 : selected_setting - 1;
+                selected_setting = selected_setting == 0 ? 6 : selected_setting - 1;
                 audio_play_nav();
             } else if (pressed & SCE_CTRL_DOWN) {
-                selected_setting = (selected_setting + 1) % 6;
+                selected_setting = (selected_setting + 1) % 7;
                 audio_play_nav();
             } else if (pressed & SCE_CTRL_LEFT) {
                 sidebar_active = 1;
                 audio_play_nav();
             }
         } else {
-            unsigned int row_cols = (has_home_shorts_shelf() && selected_row == 1)
+            unsigned int row_cols = shelf_focused()
                 ? (home_shorts_count < HOME_SHORTS_SHELF_COLS ? home_shorts_count : HOME_SHORTS_SHELF_COLS)
                 : CARD_COLUMNS;
             if (row_cols == 0) row_cols = 1;
 
-            if (pressed & SCE_CTRL_UP) {
+            if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+                unsigned int total_active = grid_total();
+                unsigned int rows = grid_rows();
+                unsigned int row = focus_row();
                 audio_play_nav();
-                if (selected_row == 0 && content_offset >= CARD_COLUMNS) {
-                    content_offset -= CARD_COLUMNS;
-                    if (has_home_shorts_shelf()) {
-                        selected_row = 1;
-                    }
-                } else {
-                    selected_row = selected_row == 0 ? CARD_ROWS - 1 : selected_row - 1;
-                }
-                unsigned int new_cols = (has_home_shorts_shelf() && selected_row == 1)
-                    ? (home_shorts_count < HOME_SHORTS_SHELF_COLS ? home_shorts_count : HOME_SHORTS_SHELF_COLS)
-                    : CARD_COLUMNS;
-                if (selected_column >= new_cols) selected_column = new_cols - 1;
-            } else if (pressed & SCE_CTRL_DOWN) {
-                audio_play_nav();
-                unsigned int total_active = search_results_active ? search_video_count :
-                    (active_view == 3 ? subs_video_count :
-                    (active_view == 4 ? history_count() : online_video_count));
-                if (has_home_shorts_shelf() && selected_row == 1 && total_active > CARD_COLUMNS) {
-                    content_offset = CARD_COLUMNS;
-                    selected_row = 0;
-                    if (selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
-                } else if (selected_row == CARD_ROWS - 1 &&
-                    content_offset + CARD_ROWS * CARD_COLUMNS < total_active) {
-                    content_offset += CARD_COLUMNS;
+                if (pressed & SCE_CTRL_UP) {
+                    if (shelf_focused()) set_focus_row(0);
+                    else if (row == 1 && shelf_exists()) set_focus_shelf();
+                    else if (row > 0) set_focus_row(row - 1);
+                } else if (shelf_focused()) {
+                    if (rows > 1) set_focus_row(1);
+                } else if (row == 0 && shelf_exists()) {
+                    set_focus_shelf();
+                } else if (row + 1 < rows) {
+                    set_focus_row(row + 1);
                     /* Precarga anticipada en Inicio cuando faltan 2 filas para llegar al final */
                     if (active_view == 0 && !search_results_active &&
-                        content_offset + (CARD_ROWS + 2) * CARD_COLUMNS >= online_video_count) {
+                        content_offset + (CARD_ROWS + 1) * CARD_COLUMNS >= online_video_count) {
                         start_home_more_request();
                     }
-                } else if (active_view == 0 && !search_results_active && selected_row == CARD_ROWS - 1 &&
-                    total_active > 0) {
-                    /* Llego a la ultima fila de Inicio: cargar mas videos (y Shorts) sin regresar arriba */
+                } else if (active_view == 0 && !search_results_active && total_active > 0) {
+                    /* Llego a la ultima fila de Inicio: cargar mas videos sin regresar arriba */
                     home_more_auto_scroll_pending = 1;
                     start_home_more_request();
                     status_message = i18n_str(STR_LOADING_MORE);
-                } else {
-                    selected_row = (selected_row + 1) % CARD_ROWS;
                 }
-                unsigned int new_cols = (has_home_shorts_shelf() && selected_row == 1)
-                    ? (home_shorts_count < HOME_SHORTS_SHELF_COLS ? home_shorts_count : HOME_SHORTS_SHELF_COLS)
-                    : CARD_COLUMNS;
-                if (selected_column >= new_cols) selected_column = new_cols - 1;
+                if (shelf_focused()) {
+                    unsigned int cols = home_shorts_count < HOME_SHORTS_SHELF_COLS
+                        ? home_shorts_count : HOME_SHORTS_SHELF_COLS;
+                    if (selected_column >= cols) selected_column = cols - 1;
+                } else {
+                    if (selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
+                    if (total_active && content_offset + selected_column >= total_active) selected_column = 0;
+                }
             }
 
             if (pressed & SCE_CTRL_LEFT) {
@@ -6507,9 +6684,13 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             } else if (selected_setting == 3) {
                 cycle_region_setting();
             } else if (selected_setting == 4) {
+                youtube_toggle_rear_touch();
+                youtube_save_config();
+                audio_play_select();
+            } else if (selected_setting == 5) {
                 audio_play_nav();
                 status_message = i18n_str(STR_STATUS_DARK_ONLY);
-            } else if (selected_setting == 5) {
+            } else if (selected_setting == 6) {
                 account_view = 1;
                 audio_play_select();
                 status_message = i18n_str(STR_SET_ACCOUNT);
@@ -6596,10 +6777,6 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             sidebar_active = 1;
         } else if (gesture == GESTURE_SWIPE_RIGHT) {
             sidebar_active = 0;
-        } else if ((gesture == GESTURE_DRAG_UP || gesture == GESTURE_DRAG_DOWN) &&
-                   active_view != 5) {
-            /* the content follows the finger */
-            scroll_grid(gesture == GESTURE_DRAG_UP ? 1 : -1);
         } else if (gesture == GESTURE_TAP) {
             int has_header_search = !(active_view == 1 && !search_results_active);
             int sb_hit = (x < 74) ? sidebar_hit_index(y) : -1;
@@ -6651,35 +6828,43 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         cycle_region_setting();
                     } else if (y >= 328 && y < 376) {
                         selected_setting = 4;
-                        audio_play_nav();
-                        status_message = i18n_str(STR_STATUS_DARK_ONLY);
+                        youtube_toggle_rear_touch();
+                        youtube_save_config();
+                        audio_play_select();
                     } else if (y >= 382 && y < 430) {
                         selected_setting = 5;
+                        audio_play_nav();
+                        status_message = i18n_str(STR_STATUS_DARK_ONLY);
+                    } else if (y >= 436 && y < 484) {
+                        selected_setting = 6;
                         account_view = 1;
                         touch_wait_release = 1;
                         audio_play_select();
                     }
-                } else if (has_home_shorts_shelf() && y >= (int)shelf_top()) {
+                } else if (shelf_exists() && y >= (int)shelf_top() &&
+                           y < (int)(shelf_top() + SHELF_BLOCK_H)) {
                     unsigned int max_cols = home_shorts_count < HOME_SHORTS_SHELF_COLS
                         ? home_shorts_count : HOME_SHORTS_SHELF_COLS;
                     unsigned int tapped_col = (unsigned int)((x - 74) / (int)SHELF_PITCH_X);
                     if (tapped_col >= max_cols) tapped_col = max_cols - 1;
-                    if (selected_row == 1 && selected_column == tapped_col) {
+                    if (shelf_focused() && selected_column == tapped_col) {
                         open_home_short_at(tapped_col);
                         touch_wait_release = 1;
                     } else {
-                        selected_row = 1;
+                        set_focus_shelf();
                         selected_column = tapped_col;
                         audio_play_nav();
                     }
                 } else {
                     unsigned int tapped_col = (unsigned int)((x - 74) / (int)CARD_PITCH_X);
-                    unsigned int tapped_row = y >= (int)grid_row_y(1) - 4 ? 1 : 0;
+                    unsigned int tapped_row = 0;
+                    while (tapped_row + 1 < grid_rows() && y >= (int)grid_row_y(tapped_row + 1) - 4) {
+                        ++tapped_row;
+                    }
                     if (tapped_col >= CARD_COLUMNS) tapped_col = CARD_COLUMNS - 1;
-                    if (tapped_row >= CARD_ROWS) tapped_row = CARD_ROWS - 1;
-                    if (selected_column == tapped_col && selected_row == tapped_row) {
+                    if (!shelf_focused() && selected_column == tapped_col && focus_row() == tapped_row) {
                         /* Segundo toque sobre la misma tarjeta abre el video */
-                        unsigned int video_index = content_offset + tapped_row * CARD_COLUMNS + tapped_col;
+                        unsigned int video_index = tapped_row * CARD_COLUMNS + tapped_col;
                         if (active_view == 4 && !search_results_active) {
                             const YoutubeVideo *hv = history_get(video_index);
                             if (hv) { open_player_for_video(hv); touch_wait_release = 1; }
@@ -6699,9 +6884,11 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                             }
                         }
                     } else {
-                        selected_column = tapped_col;
-                        selected_row = tapped_row;
-                        audio_play_nav();
+                        if (tapped_row * CARD_COLUMNS + tapped_col < grid_total()) {
+                            selected_column = tapped_col;
+                            set_focus_row(tapped_row);
+                            audio_play_nav();
+                        }
                     }
                 }
             }
@@ -6709,42 +6896,8 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
 
     }
 
-    if (touch_back && touch_back->reportNum > 0) {
-        int back_y = touch_back->report[0].y;
-        if (previous_back_touch_y >= 0) {
-            int delta_back_y = back_y - previous_back_touch_y;
-            unsigned int total_active = search_results_active ? search_video_count :
-                (active_view == 3 ? subs_video_count :
-                (active_view == 4 ? history_count() : online_video_count));
-            if (delta_back_y > 80) {
-                if (content_offset + CARD_ROWS * CARD_COLUMNS < total_active) {
-                    content_offset += CARD_COLUMNS;
-                    thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
-                    audio_play_nav();
-                    previous_back_touch_y = back_y;
-                    if (active_view == 0 && !search_results_active &&
-                        content_offset + (CARD_ROWS + 2) * CARD_COLUMNS >= online_video_count) {
-                        start_home_more_request();
-                    }
-                } else if (active_view == 0 && !search_results_active && total_active > 0) {
-                    home_more_auto_scroll_pending = 1;
-                    start_home_more_request();
-                    status_message = i18n_str(STR_LOADING_MORE);
-                    previous_back_touch_y = back_y;
-                }
-            } else if (delta_back_y < -80) {
-                if (content_offset >= CARD_COLUMNS) {
-                    content_offset -= CARD_COLUMNS;
-                    thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
-                    audio_play_nav();
-                    previous_back_touch_y = back_y;
-                }
-            }
-        } else {
-            previous_back_touch_y = back_y;
-        }
-    } else {
-        previous_back_touch_y = -1;
+    if (active_view != 5) {
+        update_grid_scroll(touch_back);
     }
 }
 
@@ -9306,19 +9459,21 @@ void home_draw(void)
         char lang_val[48];
         i18n_format_setting_value(lang_val, sizeof(lang_val));
 
-        const char *set_labels[6] = {
+        const char *set_labels[7] = {
             i18n_str(STR_SET_QUALITY),
             i18n_str(STR_SET_AUTOPLAY),
             i18n_str(STR_SET_LANGUAGE),
             i18n_str(STR_SET_REGION),
+            i18n_str(STR_SET_REAR_TOUCH),
             i18n_str(STR_SET_THEME),
             i18n_str(STR_SET_ACCOUNT)
         };
-        const char *set_values[6] = {
+        const char *set_values[7] = {
             youtube_quality_label(),
             youtube_autoplay() ? i18n_str(STR_YES) : i18n_str(STR_NO),
             lang_val,
             youtube_region_setting_label(),
+            youtube_rear_touch() ? i18n_str(STR_YES) : i18n_str(STR_NO),
             i18n_str(STR_SET_THEME_DARK),
             youtube_is_logged_in() ? i18n_str(STR_SET_ACCOUNT_CONNECTED) : i18n_str(STR_SET_ACCOUNT_SIGNIN)
         };
@@ -9326,7 +9481,7 @@ void home_draw(void)
         draw_text(76.0f, 74.0f, RGBA8(255, 255, 255, 255), 0.85f,
                   i18n_str(STR_SET_TITLE));
 
-        for (unsigned int si = 0; si < 6; si++) {
+        for (unsigned int si = 0; si < 7; si++) {
             float ry = 112.0f + (float)si * 54.0f;
             int is_sel = (selected_setting == si);
             draw_rounded_rectangle(76.0f, ry, 600.0f, 46.0f, 8.0f,
@@ -9341,7 +9496,7 @@ void home_draw(void)
                       0.72f, set_values[si]);
         }
 
-        draw_text(76.0f, 462.0f, RGBA8(140, 140, 140, 255), 0.62f,
+        draw_text(76.0f, 506.0f, RGBA8(140, 140, 140, 255), 0.62f,
                   i18n_str(STR_SET_SAVED_AUTO));
     } else {
         const char *view_title = active_view == 1 ? i18n_str(STR_NAV_SHORTS)
@@ -9385,33 +9540,32 @@ void home_draw(void)
         } else {
             vita2d_enable_clipping();
             vita2d_set_clip_rectangle(56, (int)GRID_TOP, 946, (int)GRID_BOTTOM);
-            if (has_home_shorts_shelf()) {
+            unsigned int rows = total_active ? grid_rows() : CARD_ROWS;
+            for (unsigned int row = 0; row < rows; ++row) {
+                float y = grid_row_y(row);
+                if (y > GRID_BOTTOM || y + CARD_PITCH_Y < GRID_TOP) continue;
                 for (unsigned int column = 0; column < CARD_COLUMNS; ++column) {
-                    draw_card(0, column);
+                    draw_card(row, column);
                 }
+            }
+            if (shelf_exists() && shelf_top() < GRID_BOTTOM &&
+                shelf_top() + SHELF_BLOCK_H > GRID_TOP) {
                 draw_home_shorts_shelf();
-            } else {
-                for (unsigned int row = 0; row < CARD_ROWS; ++row) {
-                    for (unsigned int column = 0; column < CARD_COLUMNS; ++column) {
-                        draw_card(row, column);
-                    }
-                }
             }
 
             vita2d_disable_clipping();
 
             /* Barra de desplazamiento vertical (Scrollbar) */
-            if (total_active > CARD_ROWS * CARD_COLUMNS) {
+            float limit = scroll_limit();
+            if (limit > 0.0f) {
                 const float track_x = 948.0f;
                 const float track_y = 88.0f;
                 const float track_h = 410.0f;
-                float visible_ratio = (float)(CARD_ROWS * CARD_COLUMNS) / (float)total_active;
-                float thumb_h = visible_ratio * track_h;
+                float thumb_h = track_h * GRID_VIEW_H / (limit + GRID_VIEW_H);
                 if (thumb_h < 30.0f) thumb_h = 30.0f;
-                float max_offset = (float)(total_active - CARD_ROWS * CARD_COLUMNS);
-                float scroll_progress = max_offset > 0.0f ? (float)content_offset / max_offset : 0.0f;
-                if (scroll_progress > 1.0f) scroll_progress = 1.0f;
-                float thumb_y = track_y + scroll_progress * (track_h - thumb_h);
+                float progress = scroll_px / limit;
+                if (progress > 1.0f) progress = 1.0f;
+                float thumb_y = track_y + progress * (track_h - thumb_h);
 
                 draw_rounded_rectangle(track_x, track_y, 4.0f, track_h, 2.0f, RGBA8(30, 30, 30, 200));
                 draw_rounded_rectangle(track_x, thumb_y, 4.0f, thumb_h, 2.0f, RGBA8(150, 150, 150, 220));

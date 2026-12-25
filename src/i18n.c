@@ -231,6 +231,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Error al cargar",
         [STR_SET_REGION]                = "Región",
         [STR_STATUS_REGION_UPD]         = "Región actualizada",
+        [STR_SET_REAR_TOUCH]            = "Panel tactil trasero",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -436,6 +437,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Failed to load",
         [STR_SET_REGION]                = "Region",
         [STR_STATUS_REGION_UPD]         = "Region updated",
+        [STR_SET_REAR_TOUCH]            = "Rear touch pad",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -641,6 +643,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Erro ao carregar",
         [STR_SET_REGION]                = "Região",
         [STR_STATUS_REGION_UPD]         = "Região atualizada",
+        [STR_SET_REAR_TOUCH]            = "Painel traseiro",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -846,6 +849,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Échec du chargement",
         [STR_SET_REGION]                = "Région",
         [STR_STATUS_REGION_UPD]         = "Région mise à jour",
+        [STR_SET_REAR_TOUCH]            = "Pave tactile arriere",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1051,6 +1055,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Fehler beim Laden",
         [STR_SET_REGION]                = "Region",
         [STR_STATUS_REGION_UPD]         = "Region geändert",
+        [STR_SET_REAR_TOUCH]            = "Hinteres Touchpad",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1256,6 +1261,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Errore di caricamento",
         [STR_SET_REGION]                = "Regione",
         [STR_STATUS_REGION_UPD]         = "Regione aggiornata",
+        [STR_SET_REAR_TOUCH]            = "Touchpad posteriore",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1461,6 +1467,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "Ошибка загрузки",
         [STR_SET_REGION]                = "Регион",
         [STR_STATUS_REGION_UPD]         = "Регион изменён",
+        [STR_SET_REAR_TOUCH]            = "Задняя сенсорная панель",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1666,6 +1673,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_ERR_LOAD]                  = "読み込みエラー",
         [STR_SET_REGION]                = "地域",
         [STR_STATUS_REGION_UPD]         = "地域を変更しました",
+        [STR_SET_REAR_TOUCH]            = "背面タッチパッド",
     },
 };
 

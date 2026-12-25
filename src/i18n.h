@@ -226,6 +226,7 @@ typedef enum {
 
     STR_SET_REGION,
     STR_STATUS_REGION_UPD,
+    STR_SET_REAR_TOUCH,
 
     STR_COUNT
 } I18nStrId;
