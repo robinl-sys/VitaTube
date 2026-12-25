@@ -72,6 +72,22 @@ InnerTubeStatus innertube_search(AuthSession *session,
                                  unsigned int capacity,
                                  unsigned int *out_count);
 
+/* Lists of the signed-in account. They add to out_items; `more` is the place to
+ * continue from, empty at first and again when there is nothing left. */
+InnerTubeStatus innertube_subscribed_channels(AuthSession *session,
+                                              const char *hl, const char *gl,
+                                              YoutubeVideo *out_items, unsigned int capacity,
+                                              unsigned int *count);
+InnerTubeStatus innertube_playlists(AuthSession *session,
+                                    const char *hl, const char *gl,
+                                    YoutubeVideo *out_items, unsigned int capacity,
+                                    unsigned int *count, char *more, size_t more_size);
+/* Public playlists work without an account too. */
+InnerTubeStatus innertube_playlist_videos(AuthSession *session, const char *playlist_id,
+                                          const char *hl, const char *gl,
+                                          YoutubeVideo *out_items, unsigned int capacity,
+                                          unsigned int *count, char *more, size_t more_size);
+
 InnerTubeStatus innertube_search_shorts(AuthSession *session,
                                         const char *query,
                                         const char *hl,

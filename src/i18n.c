@@ -17,10 +17,10 @@ static const char * const s_lang_codes[I18N_LANG_COUNT] = {
 };
 
 static const char * const s_lang_names[I18N_LANG_COUNT] = {
-    "Espanol",
+    "Español",
     "English",
-    "Portugues",
-    "Francais",
+    "Português",
+    "Français",
     "Deutsch",
     "Italiano",
     "Русский",
@@ -236,6 +236,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Continuando desde",
         [STR_PLAYER_WAIT]               = "Espera a que inicie el video...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Esa parte aún se está descargando",
+        [STR_CHANNELS]                  = "Canales",
+        [STR_PLAYLISTS]                 = "Listas",
+        [STR_WATCH_LATER]               = "Ver más tarde",
+        [STR_LIKED_VIDEOS]              = "Videos que me gustan",
+        [STR_LIST_EMPTY]                = "No hay nada aquí",
+        [STR_LIST_FAILED]               = "No se pudo cargar",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -446,6 +452,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Resumed at",
         [STR_PLAYER_WAIT]               = "Wait for the video to start...",
         [STR_PLAYER_NOT_LOADED_YET]     = "That part is still downloading",
+        [STR_CHANNELS]                  = "Channels",
+        [STR_PLAYLISTS]                 = "Playlists",
+        [STR_WATCH_LATER]               = "Watch later",
+        [STR_LIKED_VIDEOS]              = "Liked videos",
+        [STR_LIST_EMPTY]                = "Nothing here yet",
+        [STR_LIST_FAILED]               = "Could not be loaded",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -656,6 +668,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Retomando em",
         [STR_PLAYER_WAIT]               = "Aguarde o vídeo começar...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Essa parte ainda está sendo baixada",
+        [STR_CHANNELS]                  = "Canais",
+        [STR_PLAYLISTS]                 = "Playlists",
+        [STR_WATCH_LATER]               = "Assistir mais tarde",
+        [STR_LIKED_VIDEOS]              = "Vídeos marcados com Gostei",
+        [STR_LIST_EMPTY]                = "Nada aqui ainda",
+        [STR_LIST_FAILED]               = "Não foi possível carregar",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -866,6 +884,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Reprise à",
         [STR_PLAYER_WAIT]               = "Attendez le début de la vidéo...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Cette partie est encore en téléchargement",
+        [STR_CHANNELS]                  = "Chaînes",
+        [STR_PLAYLISTS]                 = "Playlists",
+        [STR_WATCH_LATER]               = "À regarder plus tard",
+        [STR_LIKED_VIDEOS]              = "Vidéos J'aime",
+        [STR_LIST_EMPTY]                = "Rien ici pour le moment",
+        [STR_LIST_FAILED]               = "Échec du chargement",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1076,6 +1100,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Fortgesetzt bei",
         [STR_PLAYER_WAIT]               = "Warte, bis das Video startet...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Dieser Teil wird noch geladen",
+        [STR_CHANNELS]                  = "Kanäle",
+        [STR_PLAYLISTS]                 = "Playlists",
+        [STR_WATCH_LATER]               = "Später ansehen",
+        [STR_LIKED_VIDEOS]              = "Videos, die ich mag",
+        [STR_LIST_EMPTY]                = "Hier ist noch nichts",
+        [STR_LIST_FAILED]               = "Konnte nicht geladen werden",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1286,6 +1316,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Ripreso da",
         [STR_PLAYER_WAIT]               = "Attendi l'avvio del video...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Questa parte è ancora in download",
+        [STR_CHANNELS]                  = "Canali",
+        [STR_PLAYLISTS]                 = "Playlist",
+        [STR_WATCH_LATER]               = "Guarda più tardi",
+        [STR_LIKED_VIDEOS]              = "Video piaciuti",
+        [STR_LIST_EMPTY]                = "Ancora niente qui",
+        [STR_LIST_FAILED]               = "Caricamento non riuscito",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1496,6 +1532,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "Продолжение с",
         [STR_PLAYER_WAIT]               = "Дождитесь начала видео...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Эта часть ещё загружается",
+        [STR_CHANNELS]                  = "Каналы",
+        [STR_PLAYLISTS]                 = "Плейлисты",
+        [STR_WATCH_LATER]               = "Смотреть позже",
+        [STR_LIKED_VIDEOS]              = "Понравившиеся",
+        [STR_LIST_EMPTY]                = "Здесь пока пусто",
+        [STR_LIST_FAILED]               = "Не удалось загрузить",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1706,6 +1748,12 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_PLAYER_RESUMED_AT]         = "続きから再生",
         [STR_PLAYER_WAIT]               = "再生開始までお待ちください...",
         [STR_PLAYER_NOT_LOADED_YET]     = "この部分はまだ読み込み中です",
+        [STR_CHANNELS]                  = "チャンネル",
+        [STR_PLAYLISTS]                 = "再生リスト",
+        [STR_WATCH_LATER]               = "後で見る",
+        [STR_LIKED_VIDEOS]              = "高く評価した動画",
+        [STR_LIST_EMPTY]                = "まだ何もありません",
+        [STR_LIST_FAILED]               = "読み込めませんでした",
     },
 };
 
@@ -1816,27 +1864,36 @@ const char *i18n_lang_native_name(I18nLang lang)
     return s_lang_names[lang];
 }
 
-void i18n_cycle_lang(void)
+unsigned int i18n_option_count(void)
 {
-    if (s_auto_mode) {
-        s_auto_mode = 0;
-        s_active_lang = I18N_LANG_ES;
-    } else if ((int)s_active_lang + 1 < I18N_LANG_COUNT) {
-        s_active_lang = (I18nLang)((int)s_active_lang + 1);
+    return I18N_LANG_COUNT + 1;
+}
+
+unsigned int i18n_option_selected(void)
+{
+    return s_auto_mode ? 0 : (unsigned int)s_active_lang + 1;
+}
+
+void i18n_select_option(unsigned int option)
+{
+    if (option >= i18n_option_count()) return;
+    s_auto_mode = option == 0;
+    s_active_lang = s_auto_mode ? s_sys_lang : (I18nLang)(option - 1);
+}
+
+void i18n_option_label(unsigned int option, char *out, unsigned int out_sz)
+{
+    if (!out || out_sz == 0) return;
+    if (option == 0) {
+        snprintf(out, out_sz, "%s (%s)", i18n_str(STR_AUTO), s_lang_names[s_sys_lang]);
     } else {
-        s_auto_mode = 1;
-        s_active_lang = s_sys_lang;
+        snprintf(out, out_sz, "%s", i18n_lang_native_name((I18nLang)(option - 1)));
     }
 }
 
 void i18n_format_setting_value(char *out, unsigned int out_sz)
 {
-    if (!out || out_sz == 0) return;
-    if (s_auto_mode) {
-        snprintf(out, out_sz, "%s (%s)", i18n_str(STR_AUTO), s_lang_names[s_sys_lang]);
-    } else {
-        snprintf(out, out_sz, "%s", s_lang_names[s_active_lang]);
-    }
+    i18n_option_label(i18n_option_selected(), out, out_sz);
 }
 
 const char *i18n_str_lang(I18nLang lang, I18nStrId id)

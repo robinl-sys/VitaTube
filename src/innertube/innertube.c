@@ -1243,7 +1243,10 @@ static void parse_tv_tile_renderer(json_t *tr, YoutubeVideo *videos,
                             }
                         }
                         const char *txt = extract_text_obj(json_object_get(lir, "text"));
-                        if (txt && txt[0]) {
+                        if (txt && txt[strspn(txt, " ")] != '\0') {
+                            /* names may contain any of the words below, but no number in front */
+                            int has_number = strpbrk(txt, "0123456789") != NULL;
+                            int starts_with_number = isdigit((unsigned char)txt[0]);
                             if (strcmp(txt, "\xE2\x80\xA2") == 0 || strcmp(txt, "*") == 0 || strcmp(txt, "|") == 0) {
                                 continue;
                             }
@@ -1251,17 +1254,19 @@ static void parse_tv_tile_renderer(json_t *tr, YoutubeVideo *videos,
                                 is_live = 1;
                                 continue;
                             }
-                            if (!published && (strstr(txt, "hace ") || strstr(txt, "Hace ") ||
-                                               strstr(txt, " ago") || strstr(txt, "semana") ||
-                                               strstr(txt, "mes") || strstr(txt, "dia") ||
-                                               strstr(txt, "d\xC3\xAD" "a") || strstr(txt, "a\xC3\xB1" "o") ||
-                                               strstr(txt, "hora") || strstr(txt, "minuto"))) {
+                            if (!published && has_number &&
+                                (strncmp(txt, "vor ", 4) == 0 || strstr(txt, "hace ") ||
+                                 strstr(txt, "Hace ") || strstr(txt, " ago") ||
+                                 (starts_with_number &&
+                                  (strstr(txt, "semana") || strstr(txt, "mes") || strstr(txt, "dia") ||
+                                   strstr(txt, "d\xC3\xAD" "a") || strstr(txt, "a\xC3\xB1" "o") ||
+                                   strstr(txt, "hora") || strstr(txt, "minuto"))))) {
                                 published = txt;
-                            } else if (!views_str && (strstr(txt, "vista") || strstr(txt, "view") ||
-                                                      strstr(txt, "visualizaci") || strstr(txt, "espectador") ||
-                                                      strstr(txt, "usuarios") || strstr(txt, "watching") ||
-                                                      strstr(txt, "mil ") ||
-                                                      strstr(txt, "K") || strstr(txt, "M"))) {
+                            } else if (!views_str && starts_with_number &&
+                                       (strstr(txt, "vista") || strstr(txt, "view") ||
+                                        strstr(txt, "visualizaci") || strstr(txt, "espectador") ||
+                                        strstr(txt, "usuarios") || strstr(txt, "watching") ||
+                                        strstr(txt, "mil ") || strstr(txt, "K") || strstr(txt, "M"))) {
                                 views_str = txt;
                                 if (strstr(txt, "espectador") || strstr(txt, "usuarios") || strstr(txt, "watching")) {
                                     is_live = 1;
@@ -2180,6 +2185,305 @@ InnerTubeStatus innertube_search(AuthSession *session,
     vt_log(VT_LOG_INFO, "[InnerTube] Busqueda '%s' extrajo %u canales, %u items totales y %u shorts",
            query, ch_count, *out_count, s_cached_search_shorts_count);
     return IT_OK;
+}
+
+/* Logs which kinds of elements an answer consists of, without any of its
+ * content, to see what changed when nothing was recognised in it. */
+static void collect_json_shape(json_t *node, int depth, char *out, size_t size)
+{
+    if (!node || depth > 14) return;
+    if (json_is_array(node)) {
+        /* the entries of a list are alike */
+        collect_json_shape(json_array_get(node, 0), depth + 1, out, size);
+        collect_json_shape(json_array_get(node, 1), depth + 1, out, size);
+    } else if (json_is_object(node)) {
+        const char *key;
+        json_t *value;
+        json_object_foreach(node, key, value) {
+            size_t length = strlen(key), used = strlen(out);
+            if (length > 8 && (strcmp(key + length - 8, "Renderer") == 0 ||
+                               (length > 9 && strcmp(key + length - 9, "ViewModel") == 0)) &&
+                !strstr(out, key) && used + length + 2 < size) {
+                snprintf(out + used, size - used, "%s ", key);
+            }
+            collect_json_shape(value, depth + 1, out, size);
+        }
+    }
+}
+
+static void log_json_shape(const char *what, json_t *root)
+{
+    char shape[700] = "";
+    collect_json_shape(json_object_get(root, "contents"), 0, shape, sizeof(shape));
+    vt_log(VT_LOG_WARN, "[InnerTube] nothing recognised in %.24s: %s", what, shape);
+}
+
+/* All channel tabs lead to the subscriptions feed; which channel one stands
+ * for is inside its "params": base64 of a message that holds the channel ID
+ * as a text of 24 characters. */
+static int channel_id_from_params(const char *params, char out[25])
+{
+    unsigned char raw[96];
+    size_t length = 0;
+    unsigned int bits = 0, value = 0;
+    for (; params && *params && length < sizeof(raw); ++params) {
+        char c = *params;
+        unsigned int digit;
+        if (c >= 'A' && c <= 'Z') digit = (unsigned int)(c - 'A');
+        else if (c >= 'a' && c <= 'z') digit = (unsigned int)(c - 'a') + 26;
+        else if (c >= '0' && c <= '9') digit = (unsigned int)(c - '0') + 52;
+        else if (c == '-' || c == '+') digit = 62;
+        else if (c == '_' || c == '/') digit = 63;
+        else break;   /* the padding, "=" or "%3D" */
+        value = ((value << 6) | digit) & 0xFFFFu;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            raw[length++] = (unsigned char)(value >> bits);
+        }
+    }
+    for (size_t i = 0; i + 25 <= length; ++i) {
+        if (raw[i] != 24 || raw[i + 1] != 'U' || raw[i + 2] != 'C') continue;
+        size_t k = 1;
+        while (k <= 24 && (isalnum(raw[i + k]) || raw[i + k] == '-' || raw[i + k] == '_')) ++k;
+        if (k <= 24) continue;
+        memcpy(out, raw + i + 1, 24);
+        out[24] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+/* The channel tabs next to the subscriptions feed of the TV app. */
+static void walk_channel_tabs(json_t *node, int depth, YoutubeVideo *out,
+                              unsigned int capacity, unsigned int *count)
+{
+    if (!node || depth > 16 || *count >= capacity) return;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) walk_channel_tabs(value, depth + 1, out, capacity, count);
+        return;
+    }
+    if (!json_is_object(node)) return;
+
+    json_t *tab = json_object_get(node, "tabRenderer");
+    if (!tab) tab = json_object_get(node, "expandableTabRenderer");
+    if (tab) {
+        json_t *browse = json_object_get(json_object_get(tab, "endpoint"), "browseEndpoint");
+        const char *id = json_string_value(json_object_get(browse, "browseId"));
+        char param_id[25];
+        if (!id || strncmp(id, "UC", 2) != 0) {
+            const char *params = json_string_value(json_object_get(browse, "params"));
+            if (!channel_id_from_params(params, param_id)) return;
+            id = param_id;
+        }
+        if (video_already_added(out, *count, id)) return;
+        json_t *title_node = json_object_get(tab, "title");
+        const char *title = json_is_string(title_node) ? json_string_value(title_node)
+                                                       : extract_text_obj(title_node);
+        YoutubeVideo *item = &out[(*count)++];
+        memset(item, 0, sizeof(*item));
+        item->is_channel = YT_ITEM_CHANNEL;
+        snprintf(item->id, sizeof(item->id), "%s", id);
+        snprintf(item->title, sizeof(item->title), "%s", title ? title : i18n_str(STR_CHANNEL));
+        json_t *thumb = json_object_get(tab, "thumbnail");
+        json_t *sizes = json_object_get(thumb, "thumbnails");
+        if (!sizes) sizes = json_object_get(thumb, "sources");
+        pick_best_source_url(sizes, 240, item->thumbnail, sizeof(item->thumbnail), 1);
+        return;
+    }
+
+    const char *key;
+    json_t *value;
+    json_object_foreach(node, key, value) walk_channel_tabs(value, depth + 1, out, capacity, count);
+}
+
+InnerTubeStatus innertube_subscribed_channels(AuthSession *session,
+                                              const char *hl, const char *gl,
+                                              YoutubeVideo *out_items, unsigned int capacity,
+                                              unsigned int *count)
+{
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("browse", session, IT_CLIENT_TV, hl, gl,
+                                                 INNERTUBE_BROWSE_SUBSCRIPTIONS, NULL, NULL, &root);
+    if (st != IT_OK) return st;
+    walk_channel_tabs(json_object_get((json_t *)root, "contents"), 0, out_items, capacity, count);
+    vt_log(VT_LOG_INFO, "[InnerTube] subscribed channels: %u", *count);
+    if (*count == 0) log_json_shape("subscribed channels", (json_t *)root);
+    json_decref((json_t *)root);
+    return IT_OK;
+}
+
+/* First text found in a tile, e.g. the number of videos on a playlist's cover. */
+static const char *first_text_with_number(json_t *node, int depth)
+{
+    if (!node || depth > 12) return NULL;
+    const char *found = NULL;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) {
+            if ((found = first_text_with_number(value, depth + 1)) != NULL) return found;
+        }
+    } else if (json_is_object(node)) {
+        const char *key;
+        json_t *value;
+        json_object_foreach(node, key, value) {
+            if (json_is_string(value)) {
+                const char *text = json_string_value(value);
+                if ((strcmp(key, "simpleText") == 0 || strcmp(key, "text") == 0 ||
+                     strcmp(key, "content") == 0) && strpbrk(text, "0123456789")) return text;
+            } else if (strcmp(key, "accessibility") != 0 &&
+                       (found = first_text_with_number(value, depth + 1)) != NULL) {
+                return found;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void add_playlist(YoutubeVideo *out, unsigned int capacity, unsigned int *count,
+                         const char *id, const char *title, json_t *cover, const char *size)
+{
+    if (!id || !id[0] || !title || !title[0] || *count >= capacity) return;
+    for (unsigned int i = 0; i < *count; ++i) {
+        if (strcmp(out[i].channel, id) == 0) return;
+    }
+    YoutubeVideo *item = &out[(*count)++];
+    memset(item, 0, sizeof(*item));
+    item->is_channel = YT_ITEM_PLAYLIST;
+    snprintf(item->channel, sizeof(item->channel), "%s", id);
+    snprintf(item->title, sizeof(item->title), "%s", title);
+    snprintf(item->published, sizeof(item->published), "%s", size ? size : "");
+    pick_best_source_url(cover, 480, item->thumbnail, sizeof(item->thumbnail), 0);
+
+    /* the cover usually is a video's picture, which also exists in 16:9 */
+    const char *video = strstr(item->thumbnail, "/vi/");
+    if (video && strlen(video + 4) > 11 && video[15] == '/') {
+        char video_id[12];
+        snprintf(video_id, sizeof(video_id), "%s", video + 4);
+        snprintf(item->thumbnail, sizeof(item->thumbnail),
+                 "https://i.ytimg.com/vi/%s/mqdefault.jpg", video_id);
+    }
+    /* the image cache goes by `id`: a new cover has to give a new one */
+    unsigned long long hash = 1469598103934665603ULL;
+    for (const char *c = item->thumbnail[0] ? item->thumbnail : id; *c && *c != '?'; ++c) {
+        hash = (hash ^ (unsigned char)*c) * 1099511628211ULL;
+    }
+    snprintf(item->id, sizeof(item->id), "pl_%016llx", hash);
+}
+
+static void walk_playlists(json_t *node, int depth, YoutubeVideo *out,
+                           unsigned int capacity, unsigned int *count)
+{
+    if (!node || depth > 26 || *count >= capacity) return;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) walk_playlists(value, depth + 1, out, capacity, count);
+        return;
+    }
+    if (!json_is_object(node)) return;
+
+    json_t *tile = json_object_get(node, "tileRenderer");
+    if (tile) {
+        json_t *command = json_object_get(tile, "onSelectCommand");
+        const char *type = json_string_value(json_object_get(tile, "contentType"));
+        const char *browse = json_string_value(json_object_get(
+            json_object_get(command, "browseEndpoint"), "browseId"));
+        const char *id = NULL;
+        if (browse && strncmp(browse, "VL", 2) == 0) id = browse + 2;
+        else if (type && strstr(type, "PLAYLIST")) id = json_string_value(json_object_get(tile, "contentId"));
+        if (id) {
+            json_t *header = json_object_get(json_object_get(tile, "header"), "tileHeaderRenderer");
+            json_t *meta = json_object_get(json_object_get(tile, "metadata"), "tileMetadataRenderer");
+            const char *size = first_text_with_number(json_object_get(header, "thumbnailOverlays"), 0);
+            if (!size) size = first_text_with_number(json_object_get(meta, "lines"), 0);
+            add_playlist(out, capacity, count, id, extract_text_obj(json_object_get(meta, "title")),
+                         json_object_get(json_object_get(header, "thumbnail"), "thumbnails"), size);
+        }
+        return;
+    }
+
+    json_t *lockup = json_object_get(node, "lockupViewModel");
+    if (lockup) {
+        const char *type = json_string_value(json_object_get(lockup, "contentType"));
+        if (type && strstr(type, "PLAYLIST")) {
+            json_t *meta = json_object_get(json_object_get(lockup, "metadata"), "lockupMetadataViewModel");
+            json_t *image = json_object_get(json_object_get(json_object_get(json_object_get(
+                json_object_get(lockup, "contentImage"), "collectionThumbnailViewModel"),
+                "primaryThumbnail"), "thumbnailViewModel"), "image");
+            add_playlist(out, capacity, count, json_string_value(json_object_get(lockup, "contentId")),
+                         json_string_value(json_object_get(json_object_get(meta, "title"), "content")),
+                         json_object_get(image, "sources"),
+                         first_text_with_number(json_object_get(lockup, "contentImage"), 0));
+        }
+        return;
+    }
+
+    const char *key;
+    json_t *value;
+    json_object_foreach(node, key, value) walk_playlists(value, depth + 1, out, capacity, count);
+}
+
+/* One page of a list: `browse_id` at first, then whatever `more` points to. */
+static InnerTubeStatus fetch_list_page(AuthSession *session, const char *browse_id,
+                                       const char *hl, const char *gl, int playlists,
+                                       YoutubeVideo *out_items, unsigned int capacity,
+                                       unsigned int *count, char *more, size_t more_size)
+{
+    char params[YOUTUBE_MORE_SIZE + 8] = "";
+    if (more[0]) snprintf(params, sizeof(params), "CONT:%s", more);
+
+    unsigned int before = *count;
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("browse", session, IT_CLIENT_TV, hl, gl,
+                                                 more[0] ? NULL : browse_id, NULL,
+                                                 more[0] ? params : NULL, &root);
+    char previous[YOUTUBE_MORE_SIZE];
+    snprintf(previous, sizeof(previous), "%s", more);
+    more[0] = '\0';
+    if (st != IT_OK) return st;
+
+    json_t *contents = json_object_get((json_t *)root, previous[0] ? "continuationContents" : "contents");
+    if (!contents) contents = (json_t *)root;
+    if (playlists) walk_playlists(contents, 0, out_items, capacity, count);
+    else walk_innertube_json(contents, 0, 2, out_items, capacity, count);
+    /* a page without anything new is the end */
+    if (*count > before) extract_browse_continuation(contents, 0, previous, more, more_size);
+    else if (!previous[0]) log_json_shape(browse_id, (json_t *)root);
+    vt_log(VT_LOG_INFO, "[InnerTube] list %.12s: +%u, more=%d", browse_id, *count - before, more[0] != '\0');
+    json_decref((json_t *)root);
+    return IT_OK;
+}
+
+InnerTubeStatus innertube_playlists(AuthSession *session,
+                                    const char *hl, const char *gl,
+                                    YoutubeVideo *out_items, unsigned int capacity,
+                                    unsigned int *count, char *more, size_t more_size)
+{
+    int first = more[0] == '\0';
+    unsigned int before = *count;
+    InnerTubeStatus st = fetch_list_page(session, "FEplaylist_aggregation", hl, gl, 1,
+                                         out_items, capacity, count, more, more_size);
+    if (first && *count == before) {
+        more[0] = '\0';
+        st = fetch_list_page(session, "FElibrary", hl, gl, 1,
+                             out_items, capacity, count, more, more_size);
+    }
+    return st;
+}
+
+InnerTubeStatus innertube_playlist_videos(AuthSession *session, const char *playlist_id,
+                                          const char *hl, const char *gl,
+                                          YoutubeVideo *out_items, unsigned int capacity,
+                                          unsigned int *count, char *more, size_t more_size)
+{
+    char browse_id[104];
+    snprintf(browse_id, sizeof(browse_id), "VL%s", playlist_id);
+    return fetch_list_page(session, browse_id, hl, gl, 0,
+                           out_items, capacity, count, more, more_size);
 }
 
 InnerTubeStatus innertube_search_shorts(AuthSession *session,

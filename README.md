@@ -35,7 +35,8 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - Confirm and back buttons follow the console's setting (relevant for Japanese consoles)
 - Thumbnails are cached on the memory card
 - A redesigned player with larger buttons, real suggested videos and a left-handed mode
-- A list to pick the region from
+- Pages for your subscribed channels and your playlists
+- Lists to pick the region and display language from
 - Improved translations, especially German
 - Timestamped logs from the last three runs
 

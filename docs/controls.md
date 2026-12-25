@@ -8,7 +8,7 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 |---|---|
 | D-pad | Move between cards, the sidebar and settings |
 | Cross | Open a video or section, change a setting |
-| Circle | Close search results, go to the sidebar, go back to Home |
+| Circle | Close search results, go from a playlist back to the playlists, go to the sidebar, go back to Home |
 | Square | Clear the watch history (in Library) |
 | Select | Open search |
 | Touch | Drag to scroll; tap a card once to select it and again to open it |

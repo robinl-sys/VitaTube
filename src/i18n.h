@@ -232,6 +232,13 @@ typedef enum {
     STR_PLAYER_WAIT,
     STR_PLAYER_NOT_LOADED_YET,
 
+    STR_CHANNELS,
+    STR_PLAYLISTS,
+    STR_WATCH_LATER,
+    STR_LIKED_VIDEOS,
+    STR_LIST_EMPTY,
+    STR_LIST_FAILED,
+
     STR_COUNT
 } I18nStrId;
 
@@ -245,7 +252,12 @@ void i18n_set_mode_code(const char *code);
 const char *i18n_get_mode_code(void);
 const char *i18n_get_hl(void);
 const char *i18n_lang_native_name(I18nLang lang);
-void i18n_cycle_lang(void);
+/* The language list in the settings: option 0 follows the console, the rest are
+ * the languages in I18nLang order. */
+unsigned int i18n_option_count(void);
+unsigned int i18n_option_selected(void);
+void i18n_select_option(unsigned int option);
+void i18n_option_label(unsigned int option, char *out, unsigned int out_sz);
 void i18n_format_setting_value(char *out, unsigned int out_sz);
 const char *i18n_str(I18nStrId id);
 const char *i18n_str_lang(I18nLang lang, I18nStrId id);

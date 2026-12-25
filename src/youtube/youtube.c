@@ -861,6 +861,62 @@ int youtube_trending(YoutubeVideo *videos, unsigned int capacity)
     return -1;
 }
 
+int youtube_subscribed_channels(YoutubeVideo *items, unsigned int capacity)
+{
+    unsigned int count = 0;
+    InnerTubeStatus st = IT_OK;
+    if (s_oauth_session.logged_in) {
+        st = innertube_subscribed_channels(&s_oauth_session, i18n_get_hl(), region_code,
+                                           items, capacity, &count);
+    }
+    /* and those subscribed to on this console only */
+    for (unsigned int i = 0; i < s_sub_count && count < capacity; ++i) {
+        unsigned int k = 0;
+        while (k < count && strcasecmp(items[k].title, s_sub_channels[i]) != 0) ++k;
+        if (k < count) continue;
+        YoutubeVideo *item = &items[count++];
+        memset(item, 0, sizeof(*item));
+        item->is_channel = YT_ITEM_CHANNEL;
+        snprintf(item->title, sizeof(item->title), "%s", s_sub_channels[i]);
+    }
+    return (st == IT_OK || count > 0) ? (int)count : -1;
+}
+
+static void add_own_playlist(YoutubeVideo *item, const char *id, const char *title)
+{
+    memset(item, 0, sizeof(*item));
+    item->is_channel = YT_ITEM_PLAYLIST;
+    snprintf(item->id, sizeof(item->id), "%s", id);
+    snprintf(item->channel, sizeof(item->channel), "%s", id);
+    snprintf(item->title, sizeof(item->title), "%s", title);
+}
+
+int youtube_playlists(YoutubeVideo *items, unsigned int count, unsigned int capacity,
+                      char more[YOUTUBE_MORE_SIZE])
+{
+    if (!s_oauth_session.logged_in) return -1;
+    unsigned int total = count;
+    if (count == 0 && capacity >= 2) {
+        /* every account has these two, and YouTube does not always list them */
+        add_own_playlist(&items[total++], "WL", i18n_str(STR_WATCH_LATER));
+        add_own_playlist(&items[total++], "LL", i18n_str(STR_LIKED_VIDEOS));
+    }
+    innertube_playlists(&s_oauth_session, i18n_get_hl(), region_code,
+                        items, capacity, &total, more, YOUTUBE_MORE_SIZE);
+    return (int)(total - count);
+}
+
+int youtube_playlist_videos(const char *playlist_id, YoutubeVideo *items,
+                            unsigned int count, unsigned int capacity,
+                            char more[YOUTUBE_MORE_SIZE])
+{
+    unsigned int total = count;
+    InnerTubeStatus st = innertube_playlist_videos(&s_oauth_session, playlist_id,
+                                                   i18n_get_hl(), region_code,
+                                                   items, capacity, &total, more, YOUTUBE_MORE_SIZE);
+    return st == IT_OK ? (int)(total - count) : -1;
+}
+
 int youtube_subscriptions(YoutubeVideo *videos, unsigned int capacity)
 {
     if (!videos || capacity == 0) return -1;
@@ -1057,6 +1113,7 @@ static int fetch_thumbnail(const YoutubeVideo *video, void *buffer,
     if (!video || !video->id[0] || !buffer || size < 16) return -1;
 
     /* Canales en resultados de busqueda: descargar avatar directamente desde thumbnail URL */
+    if (video->is_channel == YT_ITEM_PLAYLIST && video->thumbnail[0] == '\0') return -1;
     if (video->is_channel && video->thumbnail[0] != '\0') {
         int cbytes = http_get_binary(video->thumbnail, buffer, size);
         const unsigned char *cb = (const unsigned char *)buffer;

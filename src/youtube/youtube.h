@@ -4,6 +4,12 @@
 #include "http.h"
 #include "../auth/auth.h"
 
+/* What a list entry is (YoutubeVideo.is_channel). A playlist keeps its ID, which
+ * is too long for `id`, in `channel` and its number of videos in `published`.
+ * The watch history is stored as an array of this struct: do not change its
+ * layout. */
+enum { YT_ITEM_VIDEO = 0, YT_ITEM_CHANNEL = 1, YT_ITEM_PLAYLIST = 2 };
+
 typedef struct YoutubeVideo {
     char id[32];
     char title[128];
@@ -102,6 +108,16 @@ int youtube_shorts(YoutubeVideo *videos, unsigned int capacity);
 int youtube_more_shorts(YoutubeVideo *videos, unsigned int capacity);
 int youtube_trending(YoutubeVideo *videos, unsigned int capacity);
 int youtube_subscriptions(YoutubeVideo *videos, unsigned int capacity);
+/* The account's channels and playlists, and the videos of a playlist. Each call
+ * adds to the list and returns how many entries were added, or -1. `more` holds
+ * where to continue: empty for the first call, and empty again at the end. */
+#define YOUTUBE_MORE_SIZE 2048
+int youtube_subscribed_channels(YoutubeVideo *items, unsigned int capacity);
+int youtube_playlists(YoutubeVideo *items, unsigned int count, unsigned int capacity,
+                      char more[YOUTUBE_MORE_SIZE]);
+int youtube_playlist_videos(const char *playlist_id, YoutubeVideo *items,
+                            unsigned int count, unsigned int capacity,
+                            char more[YOUTUBE_MORE_SIZE]);
 int youtube_search_videos(const char *query, YoutubeVideo *videos, unsigned int capacity);
 int youtube_search_shorts(const char *query, YoutubeVideo *videos, unsigned int capacity);
 

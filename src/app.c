@@ -28,9 +28,22 @@ static unsigned int apply_enter_button(unsigned int buttons)
     return buttons ^ (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
 }
 
+/* vita2d starts every frame at the beginning of its memory for shapes, though
+ * the GPU may still be reading the previous two frames from there. Reading
+ * half overwritten shapes can crash it, so three frames take turns. */
+#define FRAME_POOL_BYTES (1024 * 1024)
+#define FRAME_POOLS 3
+
+static void use_own_frame_pool(void)
+{
+    static unsigned int frame;
+    frame = (frame + 1) % FRAME_POOLS;
+    if (frame) vita2d_pool_malloc(frame * FRAME_POOL_BYTES);
+}
+
 void app_init(void)
 {
-    vita2d_init();
+    vita2d_init_advanced(FRAME_POOLS * FRAME_POOL_BYTES);
     vita2d_set_clear_color(RGBA8(20, 20, 28, 255));
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
@@ -80,6 +93,7 @@ void app_run(void)
         home_update(apply_enter_button(pressed), &touch, &touch_back);
 
         vita2d_start_drawing();
+        use_own_frame_pool();
         vita2d_clear_screen();
 
         home_draw();
