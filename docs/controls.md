@@ -11,7 +11,8 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 | Circle | Close search results, go from a playlist back to the playlists, go to the sidebar, go back to Home |
 | Square | Clear the watch history (in Library) |
 | Select | Open search |
-| Touch | Drag to scroll; tap a card once to select it and again to open it |
+| L / R | In the list of channels: previous or next letter |
+| Touch | Drag to scroll; tap a card once to select it and again to open it; in the list of channels, drag the bar on the right to run through the alphabet |
 | Rear touch pad | Drag to scroll (can be turned off in Settings) |
 
 ## Search keyboard
@@ -29,6 +30,8 @@ To jump, put a finger on the progress bar and slide: the time you would jump to 
 A video you left part-way starts again where you stopped (not live streams or Shorts). To start over, choose the playback time row in the player's settings and confirm.
 
 With "Left-handed player mode" turned on in Settings, the controls are on the left and the suggested videos on the right.
+
+The bookmark button puts the video into "Watch later" of your YouTube account, or takes it out again. In the full screen view of Shorts, so does the "Save" button.
 
 | Input | Action |
 |---|---|

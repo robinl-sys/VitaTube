@@ -244,6 +244,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "No se pudo cargar",
         [STR_SUBSCRIPTION_FAILED]       = "No se pudo cambiar la suscripción",
         [STR_RATING_FAILED]             = "No se pudo guardar la valoración",
+        [STR_SAVED_LATER]               = "Guardado en Ver más tarde",
+        [STR_UNSAVED_LATER]             = "Quitado de Ver más tarde",
+        [STR_SAVE_FAILED]               = "No se pudo cambiar Ver más tarde",
+        [STR_SAVE_NEEDS_LOGIN]          = "Inicia sesión para guardar vídeos",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -462,6 +466,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Could not be loaded",
         [STR_SUBSCRIPTION_FAILED]       = "The subscription could not be changed",
         [STR_RATING_FAILED]             = "The rating could not be saved",
+        [STR_SAVED_LATER]               = "Saved to Watch later",
+        [STR_UNSAVED_LATER]             = "Removed from Watch later",
+        [STR_SAVE_FAILED]               = "Watch later could not be changed",
+        [STR_SAVE_NEEDS_LOGIN]          = "Sign in to save videos",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -680,6 +688,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Não foi possível carregar",
         [STR_SUBSCRIPTION_FAILED]       = "Não foi possível alterar a inscrição",
         [STR_RATING_FAILED]             = "Não foi possível salvar a avaliação",
+        [STR_SAVED_LATER]               = "Salvo em Assistir mais tarde",
+        [STR_UNSAVED_LATER]             = "Removido de Assistir mais tarde",
+        [STR_SAVE_FAILED]               = "Não foi possível alterar Assistir mais tarde",
+        [STR_SAVE_NEEDS_LOGIN]          = "Entre para salvar vídeos",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -898,6 +910,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Échec du chargement",
         [STR_SUBSCRIPTION_FAILED]       = "Impossible de modifier l'abonnement",
         [STR_RATING_FAILED]             = "Impossible d'enregistrer l'avis",
+        [STR_SAVED_LATER]               = "Ajouté à « À regarder plus tard »",
+        [STR_UNSAVED_LATER]             = "Retiré de « À regarder plus tard »",
+        [STR_SAVE_FAILED]               = "Impossible de modifier « À regarder plus tard »",
+        [STR_SAVE_NEEDS_LOGIN]          = "Connectez-vous pour enregistrer des vidéos",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1116,6 +1132,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Konnte nicht geladen werden",
         [STR_SUBSCRIPTION_FAILED]       = "Das Abo konnte nicht geändert werden",
         [STR_RATING_FAILED]             = "Die Bewertung konnte nicht gespeichert werden",
+        [STR_SAVED_LATER]               = "Zu „Später ansehen“ hinzugefügt",
+        [STR_UNSAVED_LATER]             = "Aus „Später ansehen“ entfernt",
+        [STR_SAVE_FAILED]               = "„Später ansehen“ konnte nicht geändert werden",
+        [STR_SAVE_NEEDS_LOGIN]          = "Melde dich an, um Videos zu speichern",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1334,6 +1354,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Caricamento non riuscito",
         [STR_SUBSCRIPTION_FAILED]       = "Impossibile modificare l'iscrizione",
         [STR_RATING_FAILED]             = "Impossibile salvare la valutazione",
+        [STR_SAVED_LATER]               = "Aggiunto a Guarda più tardi",
+        [STR_UNSAVED_LATER]             = "Rimosso da Guarda più tardi",
+        [STR_SAVE_FAILED]               = "Impossibile modificare Guarda più tardi",
+        [STR_SAVE_NEEDS_LOGIN]          = "Accedi per salvare i video",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1552,6 +1576,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "Не удалось загрузить",
         [STR_SUBSCRIPTION_FAILED]       = "Не удалось изменить подписку",
         [STR_RATING_FAILED]             = "Не удалось сохранить оценку",
+        [STR_SAVED_LATER]               = "Добавлено в «Смотреть позже»",
+        [STR_UNSAVED_LATER]             = "Удалено из «Смотреть позже»",
+        [STR_SAVE_FAILED]               = "Не удалось изменить «Смотреть позже»",
+        [STR_SAVE_NEEDS_LOGIN]          = "Войдите, чтобы сохранять видео",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1770,6 +1798,10 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIST_FAILED]               = "読み込めませんでした",
         [STR_SUBSCRIPTION_FAILED]       = "チャンネル登録を変更できませんでした",
         [STR_RATING_FAILED]             = "評価を保存できませんでした",
+        [STR_SAVED_LATER]               = "「後で見る」に追加しました",
+        [STR_UNSAVED_LATER]             = "「後で見る」から削除しました",
+        [STR_SAVE_FAILED]               = "「後で見る」を変更できませんでした",
+        [STR_SAVE_NEEDS_LOGIN]          = "動画を保存するにはログインしてください",
     },
 };
 

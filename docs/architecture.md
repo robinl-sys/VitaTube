@@ -37,8 +37,9 @@ vita2d interface (src/ui/)
 | `src/innertube/innertube.c` | InnerTube client |
 | `src/ui/home.c` | Screens, touch and button handling, Shorts and player interface |
 | `src/ui/text.c` | Text rendering |
+| `src/ui/names.c` | Alphabetical order of channel names |
 | `src/youtube/youtube.c` | Settings, catalogue, subscriptions, ratings, streams and thumbnail cache |
-| `src/youtube/account.c` | The signed-in account: subscriptions, likes, name and picture |
+| `src/youtube/account.c` | The signed-in account: subscriptions, likes, "Watch later", name and picture |
 | `src/youtube/history.c` | Local watch history |
 | `src/network/http.c` | HTTP client, parallel HLS download and MPEG-TS muxer |
 | `src/player/video_player.c` | libmpv player |

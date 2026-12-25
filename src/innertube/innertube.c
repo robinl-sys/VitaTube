@@ -140,6 +140,16 @@ static char *build_innertube_request_json(InnerTubeClientType client_type,
             json_object_set_new(root, "params", json_string(params + 32));
         } else if (strncmp(params, "RATE:", 5) == 0) {
             json_object_set_new(root, "target", json_pack("{s:s}", "videoId", params + 5));
+        } else if (strncmp(params, "SAVE:", 5) == 0) {
+            /* "+" or "-" and the video, for the playlist "Watch later" */
+            int add = params[5] == '+';
+            json_object_set_new(root, "playlistId", json_string("WL"));
+            json_object_set_new(root, "actions",
+                json_pack("[{s:s,s:s}]",
+                          "action", add ? "ACTION_ADD_VIDEO" : "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                          add ? "addedVideoId" : "removedVideoId", params + 6));
+        } else if (strncmp(params, "VIDEOS:", 7) == 0) {
+            json_object_set_new(root, "videoIds", json_pack("[s]", params + 7));
         } else if (strncmp(params, "WATCH:", 6) == 0) {
             json_object_set_new(root, "videoId", json_string(params + 6));
         } else if (strcmp(params, "ACCOUNTS") == 0) {
@@ -2612,6 +2622,65 @@ InnerTubeStatus innertube_video_rating(AuthSession *session, const char *video_i
     }
     json_decref((json_t *)root);
     return status ? IT_OK : IT_ERR_JSON;
+}
+
+InnerTubeStatus innertube_save_video(AuthSession *session, const char *video_id, int save,
+                                     const char *hl, const char *gl)
+{
+    if (!session || !session->logged_in || !video_id || !video_id[0]) return IT_ERR_UNAUTHORIZED;
+    char params[32];
+    snprintf(params, sizeof(params), "SAVE:%c%s", save ? '+' : '-', video_id);
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("browse/edit_playlist", session, IT_CLIENT_TV,
+                                                 hl, gl, NULL, NULL, params, &root);
+    if (st != IT_OK) return st;
+    const char *status = json_string_value(json_object_get((json_t *)root, "status"));
+    vt_log(VT_LOG_INFO, "[InnerTube] watch later: %s", status ? status : "no status");
+    if ((status && strcmp(status, "STATUS_SUCCEEDED") != 0) ||
+        json_object_get((json_t *)root, "error")) st = IT_ERR_NETWORK;
+    json_decref((json_t *)root);
+    return st;
+}
+
+/* 1 or 0 if "Watch later" says whether it has the video, else -1. */
+static int find_in_watch_later(json_t *node, int depth)
+{
+    int found = -1;
+    if (!node || depth > 16) return found;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) {
+            if ((found = find_in_watch_later(value, depth + 1)) >= 0) return found;
+        }
+    } else if (json_is_object(node)) {
+        const char *id = json_string_value(json_object_get(node, "playlistId"));
+        const char *has = json_string_value(json_object_get(node, "containsSelectedVideos"));
+        if (id && has && strcmp(id, "WL") == 0) return strcmp(has, "ALL") == 0;
+        const char *key;
+        json_t *value;
+        json_object_foreach(node, key, value) {
+            if ((found = find_in_watch_later(value, depth + 1)) >= 0) return found;
+        }
+    }
+    return found;
+}
+
+InnerTubeStatus innertube_video_saved(AuthSession *session, const char *video_id,
+                                      const char *hl, const char *gl, int *saved)
+{
+    if (!session || !session->logged_in) return IT_ERR_UNAUTHORIZED;
+    char params[32];
+    snprintf(params, sizeof(params), "VIDEOS:%s", video_id);
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("playlist/get_add_to_playlist", session,
+                                                 IT_CLIENT_TV, hl, gl, NULL, NULL, params, &root);
+    if (st != IT_OK) return st;
+    int found = find_in_watch_later((json_t *)root, 0);
+    json_decref((json_t *)root);
+    if (found < 0) return IT_ERR_JSON;
+    *saved = found;
+    return IT_OK;
 }
 
 /* The account the token is for is the selected one; else the first. */

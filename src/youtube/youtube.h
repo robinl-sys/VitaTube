@@ -132,8 +132,8 @@ int youtube_has_subscriptions(void);
 /* 1 liked, -1 disliked, 0 neither: of the account if signed in, else kept until
  * the app is closed. */
 int youtube_get_video_rating(const char *video_id);
-/* Has the account's rating of this video fetched. */
-void youtube_want_video_rating(const char *video_id);
+/* Has fetched what the account says about this video: rated, saved. */
+void youtube_want_video_marks(const char *video_id);
 void youtube_set_video_rating(const char *video_id, int rating);
 int youtube_get_comments(const char *video_id,
                          char *out_channel, unsigned int channel_sz,

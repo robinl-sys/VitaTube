@@ -17,6 +17,7 @@
 #include "button_icons_data.h"
 #include "youtube.h"
 #include "account.h"
+#include "names.h"
 #include "innertube.h"
 #include "history.h"
 #include "audio.h"
@@ -34,6 +35,10 @@
 #define CARD_H 238.0f
 #define CARD_PITCH_X 442.0f
 #define CARD_PITCH_Y 316.0f
+/* all channels: three in a row, two rows on the screen */
+#define CHANNEL_COLUMNS 3
+#define CHANNEL_PITCH_X 276.0f
+#define CHANNEL_PITCH_Y 213.0f
 #define SHELF_CARD_W 206.0f
 #define SHELF_CARD_H 270.0f
 #define SHELF_PITCH_X 220.0f
@@ -211,9 +216,8 @@ enum PlayerCtrlButton {
     PLAYER_BTN_DISLIKE = 7,
     PLAYER_BTN_COMMENTS = 8,
     PLAYER_BTN_SAVE = 9,
-    PLAYER_BTN_THANKS = 10,
-    PLAYER_BTN_SETTINGS = 11,
-    PLAYER_BTN_COUNT = 12
+    PLAYER_BTN_SETTINGS = 10,
+    PLAYER_BTN_COUNT = 11
 };
 
 typedef struct { float x, y, w, h; } PlayerRect;
@@ -310,6 +314,10 @@ static uint64_t player_resume_ms = 0;
 static float player_scrub = -1.0f;
 static int player_is_subscribed = 0;
 static int player_like_state = 0;
+static int player_is_saved;             /* in "Watch later" */
+/* a short message over the video */
+static char player_notice[128];
+static unsigned int player_notice_until;
 static unsigned long player_video_views = 0;
 static int player_video_is_live = 0;
 static char player_error_msg[160] = {0};
@@ -733,11 +741,20 @@ static volatile int search_worker_cancel = 0;
 static volatile int subs_worker_cancel = 0;
 static volatile int history_worker_cancel = 0;
 
+static int compare_titles(const void *a, const void *b)
+{
+    return names_compare(((const YoutubeVideo *)a)->title, ((const YoutubeVideo *)b)->title);
+}
+
 /* Fetches the next part of an account list; returns how many were added. */
 static int fetch_list_part(unsigned int count)
 {
     if (search_kind == LIST_OF_CHANNELS) {
-        return youtube_subscribed_channels(search_videos, SEARCH_LIST_CAPACITY);
+        int channels = youtube_subscribed_channels(search_videos, SEARCH_LIST_CAPACITY);
+        if (channels > 1) {
+            qsort(search_videos, (size_t)channels, sizeof(search_videos[0]), compare_titles);
+        }
+        return channels;
     }
     if (search_kind == LIST_OF_PLAYLISTS) {
         return youtube_playlists(search_videos, count, SEARCH_LIST_CAPACITY, search_list_more);
@@ -1076,17 +1093,39 @@ static void start_subs_request(void)
     }
 }
 
+/* The list of all channels has smaller cards than the video lists. */
+static int channel_list_shown(void)
+{
+    return search_results_active && search_kind == LIST_OF_CHANNELS;
+}
+
+static unsigned int grid_columns(void)
+{
+    return channel_list_shown() ? CHANNEL_COLUMNS : CARD_COLUMNS;
+}
+
+static float grid_pitch_x(void)
+{
+    return channel_list_shown() ? CHANNEL_PITCH_X : CARD_PITCH_X;
+}
+
+static float grid_pitch_y(void)
+{
+    return channel_list_shown() ? CHANNEL_PITCH_Y : CARD_PITCH_Y;
+}
+
 /* What a long list on the screen needs next: 3 for the picture of *picture,
  * 9 for the next part of the list, 0 for nothing. Lets go of pictures far off. */
 static int next_list_step(const YoutubeVideo *videos, vita2d_texture **textures,
                           const unsigned char *missing, unsigned int video_count,
                           int has_more, volatile unsigned int *picture)
 {
-    int row = (int)(scroll_px / CARD_PITCH_Y);
+    int columns = (int)grid_columns();
+    int row = (int)(scroll_px / grid_pitch_y());
     int count = (int)video_count;
     int waited = 0;
     for (int i = 0; i < count; ++i) {
-        int item_row = i / CARD_COLUMNS;
+        int item_row = i / columns;
         if (textures[i] && (item_row < row - 5 || item_row > row + 7)) {
             if (!waited) vita2d_wait_rendering_done();
             waited = 1;
@@ -1095,11 +1134,11 @@ static int next_list_step(const YoutubeVideo *videos, vita2d_texture **textures,
         }
     }
     /* ahead of the pictures, so that scrolling does not run into the end */
-    if (has_more && (row + 10) * CARD_COLUMNS >= count) return 9;
+    if (has_more && (row + 10) * columns >= count) return 9;
     /* the visible rows and the next ones first, then the ones above */
     for (int pass = 0; pass < 2; ++pass) {
-        int from = (pass ? row - 3 : row) * CARD_COLUMNS;
-        int to = (pass ? row : row + 5) * CARD_COLUMNS;
+        int from = (pass ? row - 3 : row) * columns;
+        int to = (pass ? row : row + 5) * columns;
         for (int i = from < 0 ? 0 : from; i < to && i < count; ++i) {
             if (textures[i] || missing[i] || !videos[i].id[0]) continue;
             *picture = (unsigned int)i;
@@ -1502,6 +1541,26 @@ static void toggle_channel_page_subscription(void)
 }
 
 /* Follows changes that arrive from the account in the background. */
+static void show_player_notice(const char *text)
+{
+    snprintf(player_notice, sizeof(player_notice), "%s", text);
+    player_notice_until = anim_tick + 150;
+    status_message = text;
+}
+
+/* Puts the video being watched into "Watch later", or takes it out. */
+static void toggle_player_saved(void)
+{
+    if (!youtube_is_logged_in()) {
+        show_player_notice(i18n_str(STR_SAVE_NEEDS_LOGIN));
+        return;
+    }
+    player_is_saved = !player_is_saved;
+    account_save(player_video_id, player_is_saved);
+    show_player_notice(i18n_str(player_is_saved ? STR_SAVED_LATER : STR_UNSAVED_LATER));
+    s_phone_ui_dirty = 1;
+}
+
 static vita2d_texture *account_picture;
 
 static void update_account_picture(void)
@@ -1529,11 +1588,13 @@ static void update_account_states(void)
     player_is_subscribed = player_subscription_state();
     channel_is_subscribed = channel_page_subscription_state();
     player_like_state = youtube_get_video_rating(player_video_id);
+    player_is_saved = account_has_saved(player_video_id);
     s_phone_ui_dirty = 1;
     int failed = account_take_failure();
     if (failed) {
-        status_message = i18n_str(failed == ACCOUNT_FAILED_RATING ? STR_RATING_FAILED
-                                                                  : STR_SUBSCRIPTION_FAILED);
+        show_player_notice(i18n_str(failed == ACCOUNT_FAILED_RATING ? STR_RATING_FAILED
+                                    : failed == ACCOUNT_FAILED_SAVE ? STR_SAVE_FAILED
+                                                                    : STR_SUBSCRIPTION_FAILED));
     }
 }
 
@@ -1711,7 +1772,8 @@ static void start_short_playback(unsigned int idx)
     memset(&player_channel_brief, 0, sizeof(player_channel_brief));
     player_is_subscribed = player_subscription_state();
     player_like_state = youtube_get_video_rating(player_video_id);
-    youtube_want_video_rating(player_video_id);
+    player_is_saved = account_has_saved(player_video_id);
+    youtube_want_video_marks(player_video_id);
     player_show_channel_card = 0;
     player_channel_card_btn = 0;
     memset(&player_channel_brief, 0, sizeof(player_channel_brief));
@@ -2139,7 +2201,7 @@ static void open_playlist(const YoutubeVideo *playlist)
     if (search_kind == LIST_OF_PLAYLISTS) {
         stop_search_worker();
         saved_playlist_count = search_video_count;
-        saved_playlist_focus = content_offset + selected_row * CARD_COLUMNS + selected_column;
+        saved_playlist_focus = content_offset + selected_row * grid_columns() + selected_column;
         memcpy(saved_playlists, search_videos, saved_playlist_count * sizeof(saved_playlists[0]));
         memcpy(saved_playlists_more, search_list_more, sizeof(saved_playlists_more));
     }
@@ -2219,7 +2281,8 @@ static void open_player_for_video(const YoutubeVideo *video)
     memset(&player_channel_brief, 0, sizeof(player_channel_brief));
     player_is_subscribed = player_subscription_state();
     player_like_state = youtube_get_video_rating(player_video_id);
-    youtube_want_video_rating(player_video_id);
+    player_is_saved = account_has_saved(player_video_id);
+    youtube_want_video_marks(player_video_id);
 
     /* En los directos, solicitar 480p 30fps por defecto para máxima fluidez y evitar lag */
     if (player_video_is_live) {
@@ -4020,12 +4083,12 @@ static int shelf_focused(void)
 /* absolute row of the focused card (not meaningful while the shelf is focused) */
 static unsigned int focus_row(void)
 {
-    return content_offset / CARD_COLUMNS + selected_row;
+    return content_offset / grid_columns() + selected_row;
 }
 
 static void set_focus_row(unsigned int row)
 {
-    content_offset = row * CARD_COLUMNS;
+    content_offset = row * grid_columns();
     selected_row = 0;
 }
 
@@ -4045,13 +4108,13 @@ static unsigned int grid_total(void)
 
 static unsigned int grid_rows(void)
 {
-    return (grid_total() + CARD_COLUMNS - 1) / CARD_COLUMNS;
+    return (grid_total() + grid_columns() - 1) / grid_columns();
 }
 
 /* position of a row within the page */
 static float row_top(unsigned int row)
 {
-    float y = (float)row * CARD_PITCH_Y;
+    float y = (float)row * grid_pitch_y();
     if (row > 0 && shelf_exists()) y += SHELF_BLOCK_H;
     return y;
 }
@@ -4070,7 +4133,7 @@ static float shelf_top(void)
 static float scroll_limit(void)
 {
     unsigned int rows = grid_rows();
-    float height = rows ? row_top(rows - 1) + CARD_PITCH_Y : 0.0f;
+    float height = rows ? row_top(rows - 1) + grid_pitch_y() : 0.0f;
     if (shelf_exists() && rows < 2) height = CARD_PITCH_Y + SHELF_BLOCK_H;
     return height > GRID_VIEW_H ? height - GRID_VIEW_H : 0.0f;
 }
@@ -4206,12 +4269,12 @@ static void draw_card(unsigned int row, unsigned int column)
 {
     const float card_w = CARD_W;
     const float card_h = CARD_H;
-    const float x = GRID_X + column * CARD_PITCH_X;
+    const float x = GRID_X + column * grid_pitch_x();
     const float y = grid_row_y(row);
     const unsigned int selected =
         !shelf_focused() && row == focus_row() && column == selected_column && !sidebar_active;
 
-    unsigned int video_index = row * CARD_COLUMNS + column;
+    unsigned int video_index = row * grid_columns() + column;
     const unsigned int remote_view = active_view <= 2;
     const unsigned int is_subs_view = (active_view == 3 && !search_results_active);
     const unsigned int is_history_view = (active_view == 4 && !search_results_active);
@@ -4239,13 +4302,14 @@ static void draw_card(unsigned int row, unsigned int column)
         vita2d_texture *av_tex = is_subs_view
             ? (video_index < subs_video_count ? subs_thumbnails[video_index] : NULL)
             : (video_index < video_count ? textures[video_index] : NULL);
-        float cx = x + card_w * 0.5f;
-        float av_r = 90.0f;
-        float av_cy = y + 110.0f;
-        float name_y = y + 232.0f;
-        float handle_y = y + 256.0f;
+        const int small = channel_list_shown();
+        float cx = x + (small ? CHANNEL_PITCH_X - 16.0f : card_w) * 0.5f;
+        float av_r = small ? 68.0f : 90.0f;
+        float av_cy = y + (small ? 74.0f : 110.0f);
+        float name_y = y + (small ? 172.0f : 232.0f);
+        float handle_y = y + (small ? 194.0f : 256.0f);
         float subs_y = y + 278.0f;
-        float name_scale = 0.76f;
+        float name_scale = small ? 0.68f : 0.76f;
         float handle_scale = 0.54f;
         float subs_scale = 0.52f;
 
@@ -4273,8 +4337,9 @@ static void draw_card(unsigned int row, unsigned int column)
             draw_circle_outline(cx, av_cy, av_r - 0.5f, 3.0f, RGBA8(255, 255, 255, 255));
         }
 
-        char ch_name[34];
-        shorten_title(card_video->title[0] ? card_video->title : i18n_str(STR_CHANNEL), ch_name, sizeof(ch_name));
+        char ch_name[128];
+        text_fit(name_scale, card_video->title[0] ? card_video->title : i18n_str(STR_CHANNEL),
+                 small ? CHANNEL_PITCH_X - 20.0f : card_w - 20.0f, ch_name, sizeof(ch_name));
         float nw = (float)text_width(name_scale, ch_name);
         draw_title_with_emojis(cx - nw * 0.5f, name_y, RGBA8(255, 255, 255, 255), name_scale, ch_name);
 
@@ -4284,7 +4349,7 @@ static void draw_card(unsigned int row, unsigned int column)
             float hw = (float)text_width(handle_scale, ch_h);
             draw_text(cx - hw * 0.5f, handle_y, RGBA8(170, 173, 182, 255), handle_scale, ch_h);
         }
-        if (card_video->published[0]) {
+        if (card_video->published[0] && !small) {
             char ch_s[36];
             shorten_title(card_video->published, ch_s, sizeof(ch_s));
             float sw = (float)text_width(subs_scale, ch_s);
@@ -5129,6 +5194,73 @@ void home_init(void)
 #define TOUCH_STEP 90
 #define TOUCH_SWIPE 80
 
+/* The bar at the right edge of the channel list: dragging it runs through the
+ * whole alphabet, and a bubble shows the letter that has been reached. */
+#define LETTER_BAR_X 936.0f
+#define LETTER_BAR_Y 92.0f
+#define LETTER_BAR_H 406.0f
+#define LETTER_THUMB_H 56.0f
+#define LETTER_TOUCH_X 900
+#define LETTER_FRAMES 45
+
+static unsigned int letter_item, letter_until;
+
+static int on_letter_bar(int x, int y)
+{
+    return channel_list_shown() && !list_popup && scroll_limit() > 0.0f &&
+           x >= LETTER_TOUCH_X && y >= (int)GRID_TOP - 10;
+}
+
+static void show_letter(unsigned int item)
+{
+    letter_item = item < search_video_count ? item : 0;
+    letter_until = anim_tick + LETTER_FRAMES;
+}
+
+/* The letter of what is seen at the height of the thumb: from the first row at
+ * the top of the list to the last one at its end. */
+static void show_letter_here(void)
+{
+    float limit = scroll_limit();
+    float at = scroll_px + (limit > 0.0f ? scroll_px / limit : 0.0f) * (GRID_VIEW_H - 1.0f);
+    show_letter((unsigned int)(at / CHANNEL_PITCH_Y) * CHANNEL_COLUMNS);
+}
+
+/* L and R: to the start of this letter or the one before, or to the next. */
+static void jump_to_letter(int direction)
+{
+    unsigned int at = content_offset + selected_row * grid_columns() + selected_column;
+    if (at >= search_video_count) return;
+    char here[5], other[5];
+    names_letter(search_videos[at].title, here);
+    if (direction > 0) {
+        unsigned int next = at;
+        do {
+            if (++next >= search_video_count) return;
+            names_letter(search_videos[next].title, other);
+        } while (strcmp(here, other) == 0);
+        at = next;
+    } else {
+        unsigned int start = at;
+        for (int pass = 0; pass < 2 && start == at && at > 0; ++pass) {
+            if (pass) names_letter(search_videos[--start].title, here);
+            while (start > 0) {
+                names_letter(search_videos[start - 1].title, other);
+                if (strcmp(here, other) != 0) break;
+                --start;
+            }
+        }
+        at = start;
+    }
+    set_focus_row(at / grid_columns());
+    selected_column = at % grid_columns();
+    scroll_px = row_top(focus_row());
+    if (scroll_px > scroll_limit()) scroll_px = scroll_limit();
+    scroll_vel = 0.0f;
+    thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+    show_letter(at);
+}
+
 typedef enum {
     GESTURE_NONE, GESTURE_TAP,
     GESTURE_DRAG_UP, GESTURE_DRAG_DOWN,
@@ -5137,10 +5269,35 @@ typedef enum {
 
 static struct {
     int down, dragging, scrolled;
+    int fast;   /* on the bar at the right edge */
     int axis;   /* 0 undecided, 1 vertical, 2 horizontal */
     int x0, y0, x, y, anchor_y;
     unsigned int frame;
 } s_gesture;
+
+static void draw_letter_bar(void)
+{
+    float limit = scroll_limit();
+    if (limit <= 0.0f) return;
+    int held = s_gesture.down && s_gesture.fast && s_gesture.frame == anim_tick;
+    float progress = scroll_px / limit;
+    if (progress > 1.0f) progress = 1.0f;
+    float y = LETTER_BAR_Y + progress * (LETTER_BAR_H - LETTER_THUMB_H);
+    float w = held ? 14.0f : 8.0f;
+    float x = LETTER_BAR_X + 4.0f - w * 0.5f;
+    draw_rounded_rectangle(LETTER_BAR_X + 2.0f, LETTER_BAR_Y, 4.0f, LETTER_BAR_H, 2.0f,
+                           RGBA8(45, 45, 48, 255));
+    draw_rounded_rectangle(x, y, w, LETTER_THUMB_H, w * 0.5f,
+                           held ? RGBA8(255, 255, 255, 255) : RGBA8(150, 150, 150, 255));
+
+    if ((!held && (int)(letter_until - anim_tick) <= 0) || letter_item >= search_video_count) return;
+    char letter[5];
+    names_letter(search_videos[letter_item].title, letter);
+    float cx = LETTER_BAR_X - 62.0f, cy = y + LETTER_THUMB_H * 0.5f;
+    vita2d_draw_fill_circle(cx, cy, 40.0f, RGBA8(220, 30, 45, 255));
+    draw_text(cx - (float)text_width(1.6f, letter) * 0.5f, cy + 18.0f,
+              RGBA8(255, 255, 255, 255), 1.6f, letter);
+}
 
 static Gesture gesture_update(const SceTouchData *touch, int *tap_x, int *tap_y)
 {
@@ -5160,6 +5317,10 @@ static Gesture gesture_update(const SceTouchData *touch, int *tap_x, int *tap_y)
                                  (fabsf(scroll_vel) > 2.0f || fabsf(channel_row_vel) > 2.0f);
             s_gesture.x0 = x;
             s_gesture.y0 = s_gesture.anchor_y = y;
+            s_gesture.fast = on_letter_bar(x, y);
+            if (s_gesture.fast) {
+                s_gesture.dragging = s_gesture.axis = 1;   /* never a tap or a swipe */
+            }
         }
         s_gesture.x = x;
         s_gesture.y = y;
@@ -5205,7 +5366,8 @@ static float item_top(int item)
 
 static float item_height(int item)
 {
-    return item < 0 ? SHELF_VISIBLE_H : ROW_VISIBLE_H;
+    return item < 0 ? SHELF_VISIBLE_H
+         : channel_list_shown() ? CHANNEL_PITCH_Y : ROW_VISIBLE_H;
 }
 
 /* item: a row number, or -1 for the Shorts shelf */
@@ -5237,7 +5399,7 @@ static void keep_focus_visible(void)
         if (selected_column >= home_shorts_count) selected_column = home_shorts_count - 1;
     } else {
         set_focus_row((unsigned int)best);
-        if (selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
+        if (selected_column >= grid_columns()) selected_column = grid_columns() - 1;
         if (content_offset + selected_column >= grid_total()) selected_column = 0;
     }
 }
@@ -5278,8 +5440,17 @@ static void update_grid_scroll(const SceTouchData *touch_back)
             }
             float delta = (float)(last_y - s_gesture.y);
             last_y = s_gesture.y;
-            scroll_px += delta;
-            scroll_vel = scroll_vel * 0.4f + delta * 0.6f;
+            if (s_gesture.fast) {
+                float along = ((float)s_gesture.y - LETTER_BAR_Y - LETTER_THUMB_H * 0.5f) /
+                              (LETTER_BAR_H - LETTER_THUMB_H);
+                scroll_px = (along < 0.0f ? 0.0f : along > 1.0f ? 1.0f : along) * scroll_limit();
+                scroll_vel = 0.0f;
+                /* pictures are loaded where the finger rests */
+                if (delta != 0.0f) thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+            } else {
+                scroll_px += delta;
+                scroll_vel = scroll_vel * 0.4f + delta * 0.6f;
+            }
             follow = 0;
             manual = 1;
             sidebar_active = 0;
@@ -5322,6 +5493,7 @@ static void update_grid_scroll(const SceTouchData *touch_back)
 
     if (manual) {
         keep_focus_visible();
+        if (channel_list_shown()) show_letter_here();
         if (active_view == 0 && !search_results_active && online_video_count > 0 &&
             scroll_px > limit - 2.0f * CARD_PITCH_Y && more_requested_for != online_video_count) {
             more_requested_for = online_video_count;
@@ -5584,13 +5756,7 @@ static void player_activate(int button)
             }
             break;
         case PLAYER_BTN_SAVE:
-            if (player_related_count > 0) {
-                history_add(&player_related_videos[0]);
-            }
-            break;
-        case PLAYER_BTN_THANKS:
-            player_like_state = 1;
-            youtube_set_video_rating(player_video_id, 1);
+            toggle_player_saved();
             break;
         case PLAYER_BTN_SETTINGS:
             player_show_settings = !player_show_settings;
@@ -7389,6 +7555,10 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     status_message = (player_like_state == 1) ? i18n_str(STR_LIKED_SHORT) : i18n_str(STR_LIKE_REMOVED);
                     break;
                 case SHORTS_BTN_DISLIKE:
+                    if (shorts_phone_mode) {   /* "Save" there */
+                        toggle_player_saved();
+                        break;
+                    }
                     player_like_state = (player_like_state == -1) ? 0 : -1;
                     youtube_set_video_rating(player_video_id, player_like_state);
                     status_message = (player_like_state == -1) ? i18n_str(STR_DISLIKED_SHORT) : i18n_str(STR_DISLIKE_REMOVED);
@@ -7487,11 +7657,10 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         s_phone_ui_dirty = 1;
                         shorts_swipe_handled = 1;
                     } else if (px >= 445 && px <= 540 && py >= 584 && py <= 672) {
-                        /* Boton Guardar / Dislike */
+                        /* "Save", in the place of the dislike button */
                         audio_play_select();
                         shorts_focus_btn = SHORTS_BTN_DISLIKE;
-                        player_like_state = (player_like_state == -1) ? 0 : -1;
-                        youtube_set_video_rating(player_video_id, player_like_state);
+                        toggle_player_saved();
                         s_phone_ui_dirty = 1;
                         shorts_swipe_handled = 1;
                     } else if (py >= 760 && py <= 838 && px >= 20 && px <= 380) {
@@ -7725,7 +7894,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         } else {
             unsigned int row_cols = shelf_focused()
                 ? (home_shorts_count < HOME_SHORTS_SHELF_COLS ? home_shorts_count : HOME_SHORTS_SHELF_COLS)
-                : CARD_COLUMNS;
+                : grid_columns();
             if (row_cols == 0) row_cols = 1;
 
             if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
@@ -7759,9 +7928,14 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         ? home_shorts_count : HOME_SHORTS_SHELF_COLS;
                     if (selected_column >= cols) selected_column = cols - 1;
                 } else {
-                    if (selected_column >= CARD_COLUMNS) selected_column = CARD_COLUMNS - 1;
+                    if (selected_column >= grid_columns()) selected_column = grid_columns() - 1;
                     if (total_active && content_offset + selected_column >= total_active) selected_column = 0;
                 }
+            }
+
+            if ((pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && channel_list_shown()) {
+                audio_play_nav();
+                jump_to_letter(pressed & SCE_CTRL_RTRIGGER ? 1 : -1);
             }
 
             if (pressed & SCE_CTRL_LEFT) {
@@ -7826,7 +8000,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         } else if (active_view == 4 && !search_results_active) {
             unsigned int count = history_count();
             unsigned int video_index = content_offset +
-                selected_row * CARD_COLUMNS + selected_column;
+                selected_row * grid_columns() + selected_column;
             if (video_index < count) {
                 const YoutubeVideo *hvid = history_get(video_index);
                 if (hvid) {
@@ -7845,7 +8019,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                 status_message = i18n_str(STR_NEED_LOGIN);
             } else {
                 unsigned int video_index = content_offset +
-                    selected_row * CARD_COLUMNS + selected_column;
+                    selected_row * grid_columns() + selected_column;
                 if (video_index < subs_video_count) {
                     audio_play_select();
                     open_player_for_video(&subs_videos[video_index]);
@@ -7861,7 +8035,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             unsigned int count = search_results_active
                 ? search_video_count : online_video_count;
             unsigned int video_index = content_offset +
-                selected_row * CARD_COLUMNS + selected_column;
+                selected_row * grid_columns() + selected_column;
             if (video_index < count) {
                 audio_play_select();
                 if (videos[video_index].is_channel == YT_ITEM_CHANNEL) {
@@ -7983,15 +8157,15 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         audio_play_nav();
                     }
                 } else {
-                    unsigned int tapped_col = (unsigned int)((x - 74) / (int)CARD_PITCH_X);
+                    unsigned int tapped_col = (unsigned int)((x - 74) / (int)grid_pitch_x());
                     unsigned int tapped_row = 0;
                     while (tapped_row + 1 < grid_rows() && y >= (int)grid_row_y(tapped_row + 1) - 4) {
                         ++tapped_row;
                     }
-                    if (tapped_col >= CARD_COLUMNS) tapped_col = CARD_COLUMNS - 1;
+                    if (tapped_col >= grid_columns()) tapped_col = grid_columns() - 1;
                     if (!shelf_focused() && selected_column == tapped_col && focus_row() == tapped_row) {
                         /* Segundo toque sobre la misma tarjeta abre el video */
-                        unsigned int video_index = tapped_row * CARD_COLUMNS + tapped_col;
+                        unsigned int video_index = tapped_row * grid_columns() + tapped_col;
                         if (active_view == 4 && !search_results_active) {
                             const YoutubeVideo *hv = history_get(video_index);
                             if (hv) { open_player_for_video(hv); touch_wait_release = 1; }
@@ -8011,7 +8185,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                             }
                         }
                     } else {
-                        if (tapped_row * CARD_COLUMNS + tapped_col < grid_total()) {
+                        if (tapped_row * grid_columns() + tapped_col < grid_total()) {
                             selected_column = tapped_col;
                             set_focus_row(tapped_row);
                             audio_play_nav();
@@ -9033,11 +9207,8 @@ static void draw_player_screen(void)
                              cx, cy, 30.0f, front);
                 break;
             case PLAYER_BTN_SAVE:
-                draw_ui_icon(focused ? UI_ICON_GUARDAR : UI_ICON_GUARDAR_LINEAS, cx, cy, 28.0f, front);
-                break;
-            case PLAYER_BTN_THANKS:
-                draw_ui_icon((player_like_state == 1 || focused) ? UI_ICON_CORAZON : UI_ICON_CORAZON_LINEAS,
-                             cx, cy, 28.0f, player_like_state == 1 ? liked : front);
+                draw_ui_icon(player_is_saved ? UI_ICON_GUARDAR : UI_ICON_GUARDAR_LINEAS,
+                             cx, cy, 28.0f, player_is_saved ? liked : front);
                 break;
             case PLAYER_BTN_SETTINGS:
                 draw_ui_icon((player_show_settings || focused) ? UI_ICON_CONFIGURACIONES : UI_ICON_CONFIGURACIONES_LINEAS,
@@ -9847,7 +10018,7 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     if (shorts_focus_btn == SHORTS_BTN_DISLIKE) {
         ptex_ring(buf, stride, rx, 310, 13, 11, RGBA8(255, 255, 255, 220));
     }
-    ptex_blit_ui_icon(buf, stride, (shorts_focus_btn == SHORTS_BTN_DISLIKE) ? UI_ICON_GUARDAR : UI_ICON_GUARDAR_LINEAS,
+    ptex_blit_ui_icon(buf, stride, player_is_saved ? UI_ICON_GUARDAR : UI_ICON_GUARDAR_LINEAS,
                       rx, 310, 14, RGBA8(255, 255, 255, 255));
     ptex_text(buf, stride, ptex_caption_x(rx, ptex_str(STR_SAVE)), 322, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_SAVE));
 
@@ -10078,6 +10249,14 @@ static float compute_short_progress(const YoutubeVideo *v)
 static void draw_header_avatar(void)
 {
     draw_account_picture(28.0f, 26.0f, 20.0f, RGBA8(15, 15, 15, 255));
+}
+
+static void draw_player_notice(void)
+{
+    if (!player_notice[0] || (int)(player_notice_until - anim_tick) <= 0) return;
+    float w = (float)text_width(0.68f, player_notice) + 40.0f;
+    draw_rounded_rectangle(480.0f - w * 0.5f, 24.0f, w, 44.0f, 22.0f, RGBA8(20, 20, 24, 225));
+    draw_text(480.0f - w * 0.5f + 20.0f, 53.0f, RGBA8(255, 255, 255, 255), 0.68f, player_notice);
 }
 
 static void draw_shorts_view(void)
@@ -10492,11 +10671,13 @@ void home_draw(void)
 
     if (player_active) {
         draw_player_screen();
+        draw_player_notice();
         return;
     }
 
     if (channel_shorts_active) {
         draw_shorts_view();
+        draw_player_notice();
         return;
     }
 
@@ -10508,6 +10689,7 @@ void home_draw(void)
     /* Vista exclusiva vertical para Shorts (active_view == 1) */
     if (active_view == 1 && !search_results_active) {
         draw_shorts_view();
+        draw_player_notice();
         return;
     }
 
@@ -10655,8 +10837,8 @@ void home_draw(void)
             unsigned int rows = total_active ? grid_rows() : CARD_ROWS;
             for (unsigned int row = 0; row < rows; ++row) {
                 float y = grid_row_y(row);
-                if (y > GRID_BOTTOM || y + CARD_PITCH_Y < GRID_TOP) continue;
-                for (unsigned int column = 0; column < CARD_COLUMNS; ++column) {
+                if (y > GRID_BOTTOM || y + grid_pitch_y() < GRID_TOP) continue;
+                for (unsigned int column = 0; column < grid_columns(); ++column) {
                     draw_card(row, column);
                 }
             }
@@ -10669,7 +10851,9 @@ void home_draw(void)
 
             /* Barra de desplazamiento vertical (Scrollbar) */
             float limit = scroll_limit();
-            if (limit > 0.0f) {
+            if (channel_list_shown()) {
+                draw_letter_bar();
+            } else if (limit > 0.0f) {
                 const float track_x = 948.0f;
                 const float track_y = 88.0f;
                 const float track_h = 410.0f;
@@ -10695,8 +10879,11 @@ void home_draw(void)
         draw_text_with_buttons(76, 530, RGBA8(130, 130, 130, 255), 0.52f,
                                i18n_str(STR_HINT_HISTORY));
     } else {
-        draw_text_with_buttons(76, 530, RGBA8(130, 130, 130, 255), 0.52f,
-                               i18n_str(STR_HINT_MAIN));
+        float w = draw_text_with_buttons(76, 530, RGBA8(130, 130, 130, 255), 0.52f,
+                                         i18n_str(STR_HINT_MAIN));
+        if (channel_list_shown()) {
+            draw_text_with_buttons(94.0f + w, 530, RGBA8(130, 130, 130, 255), 0.52f, "[L] [R] A-Z");
+        }
     }
     draw_text_with_buttons(680, 530, RGBA8(140, 140, 140, 255), 0.52f, status_message);
 

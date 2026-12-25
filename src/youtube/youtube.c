@@ -143,9 +143,9 @@ int youtube_get_video_rating(const char *video_id)
     return 0;
 }
 
-void youtube_want_video_rating(const char *video_id)
+void youtube_want_video_marks(const char *video_id)
 {
-    if (video_id && s_oauth_session.logged_in) account_want_rating(video_id);
+    if (video_id && s_oauth_session.logged_in) account_want_marks(video_id);
 }
 
 void youtube_set_video_rating(const char *video_id, int rating)

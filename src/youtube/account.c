@@ -16,9 +16,9 @@
 #define PROFILE_PATH "ux0:data/VitaTube/account_profile.txt"
 #define PICTURE_PATH "ux0:data/VitaTube/account_picture.jpg"
 #define MAX_ACCOUNT_SUBS 1500
-#define MAX_RATINGS 64
+#define MAX_MARKS 64
 /* so that swiping through Shorts does not ask for every one of them */
-#define RATING_DELAY_US 1500000ULL
+#define MARK_DELAY_US 1500000ULL
 #define MAX_CHANGES 32
 /* YouTube can take a moment to include a change in the list it sends. */
 #define CHANGE_SETTLE_SECONDS 60
@@ -35,20 +35,24 @@ typedef struct {
     unsigned int time;      /* of the answer, or of the request before it */
 } Change;
 
+/* What the account has noted for a video. */
+enum { MARK_RATING, MARK_SAVED, MARK_KINDS };
+
 typedef struct {
     char id[16];
-    int rating;             /* what is shown */
+    int kind;
+    int value;              /* what is shown */
     int confirmed;          /* what YouTube has */
     int known;              /* YouTube was asked or told */
     int pending;            /* still to be sent */
     unsigned int time;      /* of the last change made here */
     unsigned int used;
-} Rating;
+} Mark;
 
-static Rating s_ratings[MAX_RATINGS];
-static unsigned int s_rating_count, s_rating_use;
-static char s_rating_wanted[16];
-static unsigned long long s_rating_wanted_at;
+static Mark s_marks[MAX_MARKS];
+static unsigned int s_mark_count, s_mark_use;
+static char s_marks_wanted[16];
+static unsigned long long s_marks_wanted_at;
 
 static char s_name[96];
 static char s_picture_url[256];
@@ -160,8 +164,8 @@ void account_forget(void)
     s_change_count = 0;
     s_refresh_wanted = s_started = 0;
     s_failed = 0;
-    s_rating_count = 0;
-    s_rating_wanted[0] = '\0';
+    s_mark_count = 0;
+    s_marks_wanted[0] = '\0';
     s_name[0] = s_picture_url[0] = '\0';
     s_picture_bytes = 0;
     s_picture_changed = 1;
@@ -288,56 +292,69 @@ int account_take_picture(void *buffer)
 }
 
 /* The entry of a video, a new one if need be; NULL if all are being sent. */
-static Rating *rating_entry(const char *video_id)
+static Mark *mark_entry(int kind, const char *video_id)
 {
-    Rating *entry = NULL;
-    for (unsigned int i = 0; i < s_rating_count; ++i) {
-        if (strcmp(s_ratings[i].id, video_id) == 0) {
-            s_ratings[i].used = ++s_rating_use;
-            return &s_ratings[i];
+    Mark *entry = NULL;
+    for (unsigned int i = 0; i < s_mark_count; ++i) {
+        if (s_marks[i].kind == kind && strcmp(s_marks[i].id, video_id) == 0) {
+            s_marks[i].used = ++s_mark_use;
+            return &s_marks[i];
         }
-        if (!s_ratings[i].pending && (!entry || s_ratings[i].used < entry->used)) {
-            entry = &s_ratings[i];
+        if (!s_marks[i].pending && (!entry || s_marks[i].used < entry->used)) {
+            entry = &s_marks[i];
         }
     }
-    if (s_rating_count < MAX_RATINGS) entry = &s_ratings[s_rating_count++];
+    if (s_mark_count < MAX_MARKS) entry = &s_marks[s_mark_count++];
     if (!entry) return NULL;
     memset(entry, 0, sizeof(*entry));
     snprintf(entry->id, sizeof(entry->id), "%s", video_id);
-    entry->used = ++s_rating_use;
+    entry->kind = kind;
+    entry->used = ++s_mark_use;
     return entry;
+}
+
+static int mark_value(int kind, const char *video_id)
+{
+    int value = 0;
+    lock();
+    for (unsigned int i = 0; i < s_mark_count; ++i) {
+        if (s_marks[i].kind == kind && strcmp(s_marks[i].id, video_id) == 0) {
+            value = s_marks[i].value;
+        }
+    }
+    unlock();
+    return value;
 }
 
 int account_rating(const char *video_id)
 {
-    int rating = 0;
-    lock();
-    for (unsigned int i = 0; i < s_rating_count; ++i) {
-        if (strcmp(s_ratings[i].id, video_id) == 0) rating = s_ratings[i].rating;
-    }
-    unlock();
-    return rating;
+    return mark_value(MARK_RATING, video_id);
+}
+
+int account_has_saved(const char *video_id)
+{
+    return mark_value(MARK_SAVED, video_id);
 }
 
 static int start_worker(void);
 
-void account_want_rating(const char *video_id)
+void account_want_marks(const char *video_id)
 {
     if (strlen(video_id) != 11 || !start_worker()) return;
     lock();
-    snprintf(s_rating_wanted, sizeof(s_rating_wanted), "%s", video_id);
-    s_rating_wanted_at = sceKernelGetProcessTimeWide();
+    snprintf(s_marks_wanted, sizeof(s_marks_wanted), "%s", video_id);
+    s_marks_wanted_at = sceKernelGetProcessTimeWide();
     unlock();
 }
 
-void account_rate(const char *video_id, int rating)
+static void change_mark(int kind, const char *video_id, int value)
 {
     lock();
-    Rating *entry = strlen(video_id) == 11 ? rating_entry(video_id) : NULL;
+    Mark *entry = strlen(video_id) == 11 ? mark_entry(kind, video_id) : NULL;
     if (!entry || !start_worker()) {
-        s_failed = ACCOUNT_FAILED_RATING;
-    } else if (entry->rating != rating || !entry->known) {
-        entry->rating = rating;
+        s_failed = kind == MARK_RATING ? ACCOUNT_FAILED_RATING : ACCOUNT_FAILED_SAVE;
+    } else if (entry->value != value || !entry->known) {
+        entry->value = value;
         entry->pending = 1;
         entry->time = account_subs_request_time();
     }
@@ -345,39 +362,51 @@ void account_rate(const char *video_id, int rating)
     unlock();
 }
 
-/* Sends one rating. Returns 0 if there is none to send. */
-static int send_rating(void)
+void account_rate(const char *video_id, int rating)
 {
-    char id[16] = "";
-    int rating = 0;
+    change_mark(MARK_RATING, video_id, rating);
+}
+
+void account_save(const char *video_id, int save)
+{
+    change_mark(MARK_SAVED, video_id, save != 0);
+}
+
+/* Sends one change. Returns 0 if there is none to send. */
+static int send_mark(void)
+{
+    Mark job;
+    job.id[0] = '\0';
     lock();
     unsigned int account = s_account;
-    for (unsigned int i = 0; i < s_rating_count && !id[0]; ++i) {
-        if (!s_ratings[i].pending) continue;
-        snprintf(id, sizeof(id), "%s", s_ratings[i].id);
-        rating = s_ratings[i].rating;
+    for (unsigned int i = 0; i < s_mark_count && !job.id[0]; ++i) {
+        if (s_marks[i].pending) job = s_marks[i];
     }
     unlock();
-    if (!id[0]) return 0;
+    if (!job.id[0]) return 0;
 
-    InnerTubeStatus status = innertube_rate_video(youtube_auth_session(), id, rating,
-                                                  i18n_get_hl(), youtube_region());
-    vt_log(status == IT_OK ? VT_LOG_INFO : VT_LOG_WARN, "[Account] rating %d for %s: %s",
-           rating, id, status == IT_OK ? "done" : "failed");
+    InnerTubeStatus status = job.kind == MARK_RATING
+        ? innertube_rate_video(youtube_auth_session(), job.id, job.value,
+                               i18n_get_hl(), youtube_region())
+        : innertube_save_video(youtube_auth_session(), job.id, job.value,
+                               i18n_get_hl(), youtube_region());
+    vt_log(status == IT_OK ? VT_LOG_INFO : VT_LOG_WARN, "[Account] %s %d for %s: %s",
+           job.kind == MARK_RATING ? "rating" : "saved", job.value, job.id,
+           status == IT_OK ? "done" : "failed");
     lock();
     if (account == s_account) {
-        Rating *entry = rating_entry(id);
+        Mark *entry = mark_entry(job.kind, job.id);
         if (entry && status == IT_OK) {
-            entry->confirmed = rating;
+            entry->confirmed = job.value;
             entry->known = 1;
         }
         /* pressed again in the meantime: the later wish is sent next */
-        if (entry && entry->rating == rating) {
+        if (entry && entry->value == job.value) {
             entry->pending = 0;
             entry->time = account_subs_request_time();
             if (status != IT_OK) {
-                entry->rating = entry->confirmed;
-                s_failed = ACCOUNT_FAILED_RATING;
+                entry->value = entry->confirmed;
+                s_failed = job.kind == MARK_RATING ? ACCOUNT_FAILED_RATING : ACCOUNT_FAILED_SAVE;
             }
         }
         ++s_version;
@@ -386,33 +415,39 @@ static int send_rating(void)
     return 1;
 }
 
-static int fetch_rating(void)
+static int fetch_marks(void)
 {
     char id[16] = "";
     lock();
     unsigned int account = s_account, time = account_subs_request_time();
-    if (s_rating_wanted[0] &&
-        sceKernelGetProcessTimeWide() - s_rating_wanted_at >= RATING_DELAY_US) {
-        snprintf(id, sizeof(id), "%s", s_rating_wanted);
-        s_rating_wanted[0] = '\0';
+    if (s_marks_wanted[0] &&
+        sceKernelGetProcessTimeWide() - s_marks_wanted_at >= MARK_DELAY_US) {
+        snprintf(id, sizeof(id), "%s", s_marks_wanted);
+        s_marks_wanted[0] = '\0';
     }
     unlock();
     if (!id[0]) return 0;
 
-    int rating = 0;
-    InnerTubeStatus status = innertube_video_rating(youtube_auth_session(), id,
-                                                    i18n_get_hl(), youtube_region(), &rating);
-    vt_log(VT_LOG_INFO, "[Account] rating of %s: %d (status %d)", id, rating, (int)status);
-    lock();
-    Rating *entry = status == IT_OK && account == s_account ? rating_entry(id) : NULL;
-    /* what was just changed here may not be in the answer yet */
-    if (entry && !entry->pending &&
-        (!entry->time || time >= entry->time + CHANGE_SETTLE_SECONDS)) {
-        entry->rating = entry->confirmed = rating;
-        entry->known = 1;
-        ++s_version;
+    for (int kind = 0; kind < MARK_KINDS && !s_stop; ++kind) {
+        int value = 0;
+        InnerTubeStatus status = kind == MARK_RATING
+            ? innertube_video_rating(youtube_auth_session(), id,
+                                     i18n_get_hl(), youtube_region(), &value)
+            : innertube_video_saved(youtube_auth_session(), id,
+                                    i18n_get_hl(), youtube_region(), &value);
+        vt_log(VT_LOG_INFO, "[Account] %s of %s: %d (status %d)",
+               kind == MARK_RATING ? "rating" : "saved", id, value, (int)status);
+        lock();
+        Mark *entry = status == IT_OK && account == s_account ? mark_entry(kind, id) : NULL;
+        /* what was just changed here may not be in the answer yet */
+        if (entry && !entry->pending &&
+            (!entry->time || time >= entry->time + CHANGE_SETTLE_SECONDS)) {
+            entry->value = entry->confirmed = value;
+            entry->known = 1;
+            ++s_version;
+        }
+        unlock();
     }
-    unlock();
     return 1;
 }
 
@@ -460,7 +495,7 @@ static int worker(SceSize args, void *arg)
                 break;
             }
             unlock();
-        } else if (send_rating() || fetch_rating()) {
+        } else if (send_mark() || fetch_marks()) {
             continue;
         } else if (s_refresh_wanted) {
             s_refresh_wanted = 0;

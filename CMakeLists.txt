@@ -26,6 +26,7 @@ add_executable(${PROJECT_NAME}
     src/innertube/innertube.c
     src/ui/home.c
     src/ui/text.c
+    src/ui/names.c
     src/network/http.c
     src/network/tls.c
     src/network/cJSON.c

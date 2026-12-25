@@ -31,9 +31,12 @@ int account_subs_change(const char *channel_id, const char *name, int subscribe)
 
 /* 1 liked, -1 disliked, 0 neither (or not known yet). */
 int account_rating(const char *video_id);
-/* Asks YouTube for the rating of the video being watched. */
-void account_want_rating(const char *video_id);
 void account_rate(const char *video_id, int rating);
+/* Whether a video is in the playlist "Watch later". */
+int account_has_saved(const char *video_id);
+void account_save(const char *video_id, int save);
+/* Asks YouTube for both, for the video being watched. */
+void account_want_marks(const char *video_id);
 
 /* Name of the account, "" if not known. */
 void account_name(char *out, unsigned int size);
@@ -45,11 +48,12 @@ int account_take_picture(void *buffer);
 /* Fetches channel list, name and picture, once per start and account. */
 void account_refresh_once(void);
 
-/* Counts up with every change of subscriptions or ratings. */
+/* Counts up with every change of subscriptions, ratings or saved videos. */
 unsigned int account_version(void);
 /* Whether a change was turned down since the last call. */
 #define ACCOUNT_FAILED_SUBSCRIPTION 1
 #define ACCOUNT_FAILED_RATING 2
+#define ACCOUNT_FAILED_SAVE 3
 int account_take_failure(void);
 
 void account_shutdown(void);

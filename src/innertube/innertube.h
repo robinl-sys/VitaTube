@@ -95,6 +95,12 @@ InnerTubeStatus innertube_rate_video(AuthSession *session, const char *video_id,
 /* The account's rating of a video, as above. */
 InnerTubeStatus innertube_video_rating(AuthSession *session, const char *video_id,
                                        const char *hl, const char *gl, int *rating);
+/* Adds a video to the playlist "Watch later", or takes it out. */
+InnerTubeStatus innertube_save_video(AuthSession *session, const char *video_id, int save,
+                                     const char *hl, const char *gl);
+/* Whether a video is in "Watch later". */
+InnerTubeStatus innertube_video_saved(AuthSession *session, const char *video_id,
+                                      const char *hl, const char *gl, int *saved);
 /* Name and picture of the signed-in account. */
 InnerTubeStatus innertube_account_profile(AuthSession *session, const char *hl, const char *gl,
                                           char *name, size_t name_size,
