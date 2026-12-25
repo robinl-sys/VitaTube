@@ -157,10 +157,82 @@ typedef enum {
     STR_TAG_AUTO,
     STR_TAG_TRANSLATED,
 
+    STR_STATUS_SUBS_READY,
+    STR_NEXT_SHORT,
+    STR_NEXT_CH_SHORT,
+    STR_PREV_SHORT,
+    STR_PREV_CH_SHORT,
+    STR_LAST_CH_SHORT,
+    STR_LOADING_MORE_SHORTS,
+    STR_PLAYING_VIDEO,
+    STR_PLAYING_SHORTS,
+    STR_ERR_LIVE_RETRY,
+    STR_ERR_STREAM,
+    STR_ERR_PLAYBACK,
+    STR_RESULTS_READY,
+    STR_OFFLINE_LOCAL,
+    STR_CHANNEL,
+    STR_YT_CHANNEL,
+    STR_UNKNOWN_CHANNEL,
+    STR_CHANNEL_SHORTS,
+    STR_CHANNEL_LOADED,
+    STR_MORE_LOADED,
+    STR_NO_MORE,
+    STR_FAIL_SHORTS,
+    STR_FAIL_TRENDING,
+    STR_OFFLINE_HOME,
+    STR_NEED_LOGIN,
+    STR_LIBRARY_STATUS,
+    STR_LINKED_OK,
+    STR_SIGNED_OUT,
+    STR_ROTATED,
+    STR_NO_VIDEOS,
+    STR_CH_SUBSCRIBED,
+    STR_CH_UNSUBSCRIBED,
+    STR_LIKED_SHORT,
+    STR_LIKE_REMOVED,
+    STR_DISLIKED_SHORT,
+    STR_DISLIKE_REMOVED,
+    STR_PHONE_HINT,
+    STR_PHONE_ON,
+    STR_STANDARD_VIEW,
+    STR_MORE_WORD,
+    STR_LIVE_STREAMING,
+    STR_COMMUNITY_POST,
+    STR_POST,
+    STR_RECENT,
+    STR_OFFICIAL_CHANNEL,
+    STR_CH_FETCHING,
+    STR_CH_NO_DESC,
+    STR_CH_FAILED,
+    STR_NO_TEXT,
+    STR_CLOSE_BTN,
+    STR_SELECT_CLOSE,
+    STR_SCROLL_CLOSE,
+    STR_LIKES_WORD,
+    STR_PHONE_SUBS,
+    STR_PHONE_LIVE,
+    STR_SAVE,
+    STR_SHARE,
+    STR_DISLIKE,
+    STR_PHONE_COMMENTS,
+    STR_SHORTS_OF,
+    STR_BACK_TO_CHANNEL,
+    STR_ERR_SHORT,
+    STR_RETRY_NEXT,
+    STR_LOADING_SHORT,
+    STR_MORE_COMMENTS,
+    STR_ERR_LOAD,
+
+    STR_SET_REGION,
+    STR_STATUS_REGION_UPD,
+
     STR_COUNT
 } I18nStrId;
 
 void i18n_init(void);
+/* 1 when the console confirms with O instead of X (Japanese consoles). */
+int i18n_enter_is_circle(void);
 I18nLang i18n_get_lang(void);
 I18nLang i18n_get_system_lang(void);
 int i18n_is_auto(void);
@@ -171,5 +243,6 @@ const char *i18n_lang_native_name(I18nLang lang);
 void i18n_cycle_lang(void);
 void i18n_format_setting_value(char *out, unsigned int out_sz);
 const char *i18n_str(I18nStrId id);
+const char *i18n_str_lang(I18nLang lang, I18nStrId id);
 
 #endif /* VITATUBE_I18N_H */

@@ -147,6 +147,9 @@ int youtube_parse_videos(const char *json, YoutubeVideo *videos,
 int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,
                                unsigned int size);
 const char *youtube_region(void);
+/* Settings row: next region (the list ends in "Auto") and its display name. */
+void youtube_cycle_region(void);
+const char *youtube_region_setting_label(void);
 const char *youtube_username(void);
 unsigned int youtube_max_quality(void);
 void youtube_set_max_quality(unsigned int quality);

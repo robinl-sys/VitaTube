@@ -25,6 +25,7 @@ add_executable(${PROJECT_NAME}
     src/innertube/innertube.c
     src/vps/vps.c
     src/ui/home.c
+    src/ui/text.c
     src/network/http.c
     src/network/cJSON.c
     src/network/stream_api.c
@@ -112,6 +113,8 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     VERSION ${VITA_VERSION}
     NAME ${VITA_APP_NAME}
     FILE assets/icon0.png sce_sys/icon0.png
+    FILE assets/fonts/NotoSans-Medium.ttf assets/fonts/NotoSans-Medium.ttf
+    FILE assets/fonts/NotoSans-LICENSE.txt assets/fonts/NotoSans-LICENSE.txt
     FILE assets/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
     FILE assets/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
     FILE assets/livearea/contents/template.xml sce_sys/livearea/contents/template.xml

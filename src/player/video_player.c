@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "video_player.h"
 #include "http.h"
 #include "log.h"
@@ -114,7 +115,7 @@ static void set_player_error(const char *msg)
         strncpy(s_error_msg, msg, sizeof(s_error_msg) - 1);
         s_error_msg[sizeof(s_error_msg) - 1] = '\0';
     } else {
-        snprintf(s_error_msg, sizeof(s_error_msg), "Error al reproducir el video");
+        snprintf(s_error_msg, sizeof(s_error_msg), "%s", i18n_str(STR_ERR_PLAYBACK));
     }
     s_stage = PLAYER_STAGE_FAILED;
     s_status = VPLAYER_ERROR;
@@ -1150,7 +1151,7 @@ void video_player_update(void)
                         set_player_error(s_mpv_fatal_err);
                     } else {
                         char msg_buf[160];
-                        snprintf(msg_buf, sizeof(msg_buf), "Error al reproducir el video (%s)",
+                        snprintf(msg_buf, sizeof(msg_buf), "%s (%s)", i18n_str(STR_ERR_PLAYBACK),
                                  mpv_error_string(end_event->error));
                         set_player_error(msg_buf);
                     }

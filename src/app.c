@@ -15,6 +15,18 @@
 
 static int running = 1;
 
+/* The UI code treats CROSS as confirm and CIRCLE as back. Where the console
+ * is set up the other way round, swap the two before the UI sees them. */
+static unsigned int apply_enter_button(unsigned int buttons)
+{
+    unsigned int ox = buttons & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
+    if (!i18n_enter_is_circle() ||
+        ox == 0 || ox == (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)) {
+        return buttons;
+    }
+    return buttons ^ (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
+}
+
 void app_init(void)
 {
     vita2d_init();
@@ -63,7 +75,7 @@ void app_run(void)
         unsigned int pressed = pad.buttons & ~previous_buttons;
         previous_buttons = pad.buttons;
 
-        home_update(pressed, &touch, &touch_back);
+        home_update(apply_enter_button(pressed), &touch, &touch_back);
 
         vita2d_start_drawing();
         vita2d_clear_screen();

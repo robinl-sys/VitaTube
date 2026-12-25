@@ -95,6 +95,11 @@ InnerTubeStatus innertube_fetch_more_shorts(AuthSession *session,
  * Obtiene el siguiente lote de videos (y Shorts en cache) para scroll infinito en Inicio,
  * usando el token de continuacion de `FEwhat_to_watch` (TV OAuth) o consultas regionales.
  */
+/* Search term that stands for "popular in this region". */
+const char *innertube_region_query(const char *gl, const char *hl);
+/* Forget cached videos, e.g. after the region changed. */
+void innertube_reset_feed_cache(void);
+
 InnerTubeStatus innertube_fetch_more_home(AuthSession *session,
                                           const char *hl,
                                           const char *gl,

@@ -421,6 +421,55 @@ static void load_config(void)
     fclose(file);
 }
 
+static char detected_region[3] = "US";
+
+static void detect_region(void)
+{
+    char detected_buf[1024];
+    int detected_ok = 0;
+
+    /* Intento 1: ip-api.com (HTTP directo sin problemas de certificados TLS, devuelve JSON) */
+    int r = http_get("http://ip-api.com/json/?fields=countryCode", detected_buf, sizeof(detected_buf));
+    if (r > 0 && extract_country_code(detected_buf, detected_region)) {
+        detected_ok = 1;
+    }
+
+    /* Intento 2: api.country.is (HTTP formato JSON) */
+    if (!detected_ok) {
+        r = http_get("http://api.country.is/", detected_buf, sizeof(detected_buf));
+        if (r > 0 && extract_country_code(detected_buf, detected_region)) {
+            detected_ok = 1;
+        }
+    }
+
+    /* Intento 3: ipwho.is (HTTP formato JSON) */
+    if (!detected_ok) {
+        r = http_get("http://ipwho.is/?fields=country_code", detected_buf, sizeof(detected_buf));
+        if (r > 0 && extract_country_code(detected_buf, detected_region)) {
+            detected_ok = 1;
+        }
+    }
+
+    /* Intento 4: ipapi.co con endpoint /json/ (compatible con Accept: application/json) */
+    if (!detected_ok) {
+        r = http_get("https://ipapi.co/json/", detected_buf, sizeof(detected_buf));
+        if (r > 0 && extract_country_code(detected_buf, detected_region)) {
+            detected_ok = 1;
+        }
+    }
+
+    if (!detected_ok ||
+        strcmp(detected_region, "CU") == 0 ||
+        strcmp(detected_region, "XX") == 0 ||
+        strcmp(detected_region, "ZZ") == 0 ||
+        strcmp(detected_region, "UN") == 0) {
+        strcpy(detected_region, "US");
+        vt_log(VT_LOG_WARN, "[YouTube] Usando region compatible US para InnerTube");
+    } else {
+        vt_log(VT_LOG_INFO, "[YouTube] Region detectada exitosamente por IP: %s", detected_region);
+    }
+}
+
 int youtube_init(void)
 {
     FILE *token_file;
@@ -450,51 +499,9 @@ int youtube_init(void)
 
     load_local_subscriptions();
 
-    if (region_auto) {
-        char detected_buf[1024];
-        int detected_ok = 0;
-
-        /* Intento 1: ip-api.com (HTTP directo sin problemas de certificados TLS, devuelve JSON) */
-        int r = http_get("http://ip-api.com/json/?fields=countryCode", detected_buf, sizeof(detected_buf));
-        if (r > 0 && extract_country_code(detected_buf, region_code)) {
-            detected_ok = 1;
-        }
-
-        /* Intento 2: api.country.is (HTTP formato JSON) */
-        if (!detected_ok) {
-            r = http_get("http://api.country.is/", detected_buf, sizeof(detected_buf));
-            if (r > 0 && extract_country_code(detected_buf, region_code)) {
-                detected_ok = 1;
-            }
-        }
-
-        /* Intento 3: ipwho.is (HTTP formato JSON) */
-        if (!detected_ok) {
-            r = http_get("http://ipwho.is/?fields=country_code", detected_buf, sizeof(detected_buf));
-            if (r > 0 && extract_country_code(detected_buf, region_code)) {
-                detected_ok = 1;
-            }
-        }
-
-        /* Intento 4: ipapi.co con endpoint /json/ (compatible con Accept: application/json) */
-        if (!detected_ok) {
-            r = http_get("https://ipapi.co/json/", detected_buf, sizeof(detected_buf));
-            if (r > 0 && extract_country_code(detected_buf, region_code)) {
-                detected_ok = 1;
-            }
-        }
-
-        if (!detected_ok ||
-            strcmp(region_code, "CU") == 0 ||
-            strcmp(region_code, "XX") == 0 ||
-            strcmp(region_code, "ZZ") == 0 ||
-            strcmp(region_code, "UN") == 0) {
-            strcpy(region_code, "US");
-            vt_log(VT_LOG_WARN, "[YouTube] Usando region compatible US para InnerTube");
-        } else {
-            vt_log(VT_LOG_INFO, "[YouTube] Region detectada exitosamente por IP: %s", region_code);
-        }
-    }
+    /* detected even with a manual region, so "Auto" can be chosen later */
+    detect_region();
+    if (region_auto) strcpy(region_code, detected_region);
     vt_log(VT_LOG_INFO, "[YouTube] Inicializado region=%s oauth=%d",
            region_code, youtube_is_logged_in());
     return 0;
@@ -597,6 +604,39 @@ void youtube_logout(void)
     auth_username[0] = 0;
     remove("ux0:data/VitaTube/auth.token");
     remove("ux0:data/VitaTube/auth.user");
+}
+
+static const struct { const char *code; const char *name; } s_regions[] = {
+    {"DE", "Deutschland"}, {"AT", "Österreich"}, {"CH", "Schweiz"},
+    {"US", "United States"}, {"GB", "United Kingdom"}, {"FR", "France"},
+    {"ES", "España"}, {"IT", "Italia"}, {"PT", "Portugal"}, {"BR", "Brasil"},
+    {"MX", "México"}, {"AR", "Argentina"}, {"JP", "日本"}, {"RU", "Россия"}
+};
+#define REGION_COUNT (sizeof(s_regions) / sizeof(s_regions[0]))
+
+void youtube_cycle_region(void)
+{
+    unsigned int next = 0;
+    if (!region_auto) {
+        while (next < REGION_COUNT && strcmp(s_regions[next].code, region_code) != 0) next++;
+        next = next < REGION_COUNT ? next + 1 : 0;
+    }
+    region_auto = next >= REGION_COUNT;
+    strcpy(region_code, region_auto ? detected_region : s_regions[next].code);
+    innertube_reset_feed_cache();
+}
+
+const char *youtube_region_setting_label(void)
+{
+    static char label[32];
+    if (region_auto) {
+        snprintf(label, sizeof(label), "Auto (%s)", region_code);
+        return label;
+    }
+    for (unsigned int i = 0; i < REGION_COUNT; i++) {
+        if (strcmp(s_regions[i].code, region_code) == 0) return s_regions[i].name;
+    }
+    return region_code;
 }
 
 const char *youtube_region(void)
@@ -870,11 +910,13 @@ int youtube_home(YoutubeVideo *videos, unsigned int capacity)
         return (int)count;
     }
 
-    /* Si YouTube devuelve Home vacio para un visitante sin sesion/historial, cargar populares de la region */
-    st = innertube_search(&s_oauth_session, IT_CLIENT_WEB,
-                          "videojuegos musica", i18n_get_hl(), region_code,
+    /* Signed out there is no personal home feed: show what is popular in the
+     * region, which is what the trending request fetches. */
+    st = innertube_browse(&s_oauth_session, IT_CLIENT_WEB,
+                          INNERTUBE_BROWSE_TRENDING,
+                          i18n_get_hl(), region_code,
                           videos, capacity, &count);
-    return (count > 0) ? (int)count : -1;
+    return (st == IT_OK && count > 0) ? (int)count : -1;
 }
 
 int youtube_more_home(YoutubeVideo *videos, unsigned int capacity)

@@ -54,18 +54,35 @@ static size_t innertube_write_cb(void *contents, size_t size, size_t nmemb, void
 
 static const char *sanitize_innertube_gl(const char *gl)
 {
-    static const char * const valid_gl[] = {
-        "US", "MX", "ES", "AR", "CO", "CL", "PE", "BR",
-        "CA", "GB", "FR", "DE", "IT", "JP", "KR", "IN", "AU", NULL
+    if (!gl || strlen(gl) != 2 || gl[0] < 'A' || gl[0] > 'Z' ||
+        gl[1] < 'A' || gl[1] > 'Z') return "US";
+    return gl;
+}
+
+/* YouTube has no trending feed any more, so "popular here" is a search. The
+ * term is what makes the results local; gl alone hardly changes them. */
+#define SEARCH_THIS_WEEK_BY_VIEWS "CAMSBAgDEAE="
+
+const char *innertube_region_query(const char *gl, const char *hl)
+{
+    static const char * const by_region[][2] = {
+        {"DE", "deutsch"}, {"AT", "österreich"}, {"CH", "schweiz"},
+        {"US", "the"}, {"GB", "uk"}, {"FR", "français"}, {"ES", "españa"},
+        {"IT", "italia"}, {"PT", "portugal"}, {"BR", "brasil"},
+        {"MX", "méxico"}, {"AR", "argentina"}, {"JP", "日本"}, {"RU", "россия"}
     };
-    if (!gl || strlen(gl) != 2) return "US";
-    for (int i = 0; valid_gl[i] != NULL; i++) {
-        if (strcmp(gl, valid_gl[i]) == 0) {
-            return valid_gl[i];
-        }
+    static const char * const by_language[][2] = {
+        {"es", "español"}, {"en", "the"}, {"pt", "português"},
+        {"fr", "français"}, {"de", "deutsch"}, {"it", "italiano"},
+        {"ru", "русский"}, {"ja", "日本"}
+    };
+    for (unsigned int i = 0; gl && i < sizeof(by_region) / sizeof(by_region[0]); i++) {
+        if (strcmp(gl, by_region[i][0]) == 0) return by_region[i][1];
     }
-    /* Para regiones de Latinoamerica donde InnerTube rechaza el gl (ej. SV, GT, HN, NI, CR, PA, DO, BO, PY, UY, EC, VE), usar MX */
-    return "MX";
+    for (unsigned int i = 0; hl && i < sizeof(by_language) / sizeof(by_language[0]); i++) {
+        if (strcmp(hl, by_language[i][0]) == 0) return by_language[i][1];
+    }
+    return "the";
 }
 
 static char *build_innertube_request_json(InnerTubeClientType client_type,
@@ -457,6 +474,12 @@ static YoutubeVideo s_cached_home_shorts[24];
 static unsigned int s_cached_home_shorts_count = 0;
 static int s_cached_home_shorts_auth = 0;
 
+void innertube_reset_feed_cache(void)
+{
+    s_cached_home_shorts_count = 0;
+    s_cached_home_shorts_auth = 0;
+}
+
 /* =========================================================================
  * Registro persistente de videos/Shorts ya vistos y canales recomendados
  * ========================================================================= */
@@ -770,7 +793,7 @@ static void append_video_item(YoutubeVideo *videos, unsigned int capacity, unsig
     memset(v, 0, sizeof(YoutubeVideo));
 
     snprintf(v->id, sizeof(v->id), "%s", video_id);
-    snprintf(v->title, sizeof(v->title), "%s", (title && title[0]) ? title : "Video de YouTube");
+    snprintf(v->title, sizeof(v->title), "%s", (title && title[0]) ? title : "YouTube");
     snprintf(v->channel, sizeof(v->channel), "%s", (channel && channel[0]) ? channel : "YouTube");
     normalize_published_text(published, v->published, sizeof(v->published));
 
@@ -1565,11 +1588,20 @@ InnerTubeStatus innertube_fetch_more_home(AuthSession *session,
                                           unsigned int capacity,
                                           unsigned int *out_count)
 {
-    static const char * const guest_topics[] = {
-        "tendencias videojuegos", "musica nueva 2026", "tecnologia resena",
-        "deportes resumen", "comedia entretenimiento", "ciencia curiosidades",
-        "cine trailers", "gameplay en vivo"
+    static const struct { const char *hl; const char *topics[6]; } guest_topic_sets[] = {
+        {"en", {"gaming", "new music", "tech review", "sports highlights", "comedy", "movie trailers"}},
+        {"es", {"videojuegos", "música nueva", "tecnología", "deportes resumen", "comedia", "tráilers de cine"}},
+        {"de", {"gaming deutsch", "neue musik", "technik test", "sport highlights", "comedy deutsch", "kino trailer deutsch"}},
+        {"pt", {"jogos", "música nova", "tecnologia", "esportes melhores momentos", "comédia", "trailers de filmes"}},
+        {"fr", {"jeux vidéo", "nouvelle musique", "test tech", "résumé sport", "humour", "bande annonce"}},
+        {"it", {"videogiochi", "nuova musica", "recensione tech", "sport highlights", "comicità", "trailer film"}},
+        {"ru", {"игры", "новая музыка", "обзор техники", "спорт обзор", "юмор", "трейлеры"}},
+        {"ja", {"ゲーム", "新曲", "ガジェット レビュー", "スポーツ ハイライト", "お笑い", "映画 予告"}}
     };
+    const char * const *guest_topics = guest_topic_sets[0].topics;
+    for (unsigned int i = 0; hl && i < sizeof(guest_topic_sets) / sizeof(guest_topic_sets[0]); i++) {
+        if (strcmp(hl, guest_topic_sets[i].hl) == 0) guest_topics = guest_topic_sets[i].topics;
+    }
 
     if (!out_videos || capacity == 0 || !out_count) return IT_ERR_JSON;
     *out_count = 0;
@@ -1702,23 +1734,15 @@ InnerTubeStatus innertube_browse(AuthSession *session,
     int is_home_browse     = (strcmp(target_browse, INNERTUBE_BROWSE_HOME) == 0);
 
     if (is_trending_browse) {
-        /*
-         * YouTube elimino `FEtrending` en `WEB` y `TVHTML5` (devuelve HTTP 400 INVALID_ARGUMENT).
-         * Cargamos las tendencias directamente desde busquedas de lo mas viral del momento en InnerTube.
-         */
+        /* This week's most viewed uploads for the region; the unfiltered
+         * search only tops up if that returns too little. */
+        const char *query = innertube_region_query(gl, hl);
         s_cached_home_shorts_count = 0;
-        void *search_root = NULL;
-        if (innertube_post_endpoint("search", session, IT_CLIENT_WEB, hl, gl,
-                                    NULL, "en tendencia hoy", NULL, &search_root) == IT_OK && search_root) {
-            json_t *sroot = (json_t *)search_root;
-            walk_innertube_json(sroot, 0, 0, out_videos, capacity, out_count);
-            walk_innertube_json(sroot, 0, 1, s_cached_home_shorts, 24, &s_cached_home_shorts_count);
-            json_decref(sroot);
-        }
-        if (*out_count < capacity) {
-            search_root = NULL;
-            if (innertube_post_endpoint("search", session, IT_CLIENT_WEB, hl, gl,
-                                        NULL, "viral hoy", NULL, &search_root) == IT_OK && search_root) {
+        for (int pass = 0; pass < 2 && *out_count < (pass ? 8u : capacity); pass++) {
+            void *search_root = NULL;
+            if (innertube_post_endpoint("search", session, IT_CLIENT_WEB, hl, gl, NULL, query,
+                                        pass ? NULL : SEARCH_THIS_WEEK_BY_VIEWS,
+                                        &search_root) == IT_OK && search_root) {
                 json_t *sroot = (json_t *)search_root;
                 walk_innertube_json(sroot, 0, 0, out_videos, capacity, out_count);
                 walk_innertube_json(sroot, 0, 1, s_cached_home_shorts, 24, &s_cached_home_shorts_count);
@@ -1976,7 +2000,7 @@ static void walk_search_channels(json_t *node, int depth,
                 snprintf(ch.id, sizeof(ch.id), "%s", cid);
 
                 const char *title = extract_text_obj(json_object_get(cr, "title"));
-                snprintf(ch.title, sizeof(ch.title), "%s", (title && title[0]) ? title : "Canal");
+                snprintf(ch.title, sizeof(ch.title), "%s", (title && title[0]) ? title : i18n_str(STR_CHANNEL));
 
                 const char *sub_txt = extract_text_obj(json_object_get(cr, "subscriberCountText"));
                 const char *vid_txt = extract_text_obj(json_object_get(cr, "videoCountText"));
