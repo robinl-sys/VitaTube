@@ -2280,6 +2280,17 @@ static void normalize_avatar_url(const char *raw_url, char *out, size_t out_sz)
     normalize_yt3_jpeg_url(raw_url, out, out_sz, 0);
 }
 
+/* Suggested videos of the last /next response. */
+static YoutubeVideo s_last_related[12];
+static unsigned int s_last_related_count;
+
+unsigned int innertube_get_last_related(YoutubeVideo *out, unsigned int capacity)
+{
+    unsigned int count = s_last_related_count < capacity ? s_last_related_count : capacity;
+    memcpy(out, s_last_related, count * sizeof(out[0]));
+    return count;
+}
+
 void innertube_get_last_video_channel(YoutubeChannelBrief *out)
 {
     if (!out) return;
@@ -2583,6 +2594,16 @@ InnerTubeStatus innertube_get_comments(AuthSession *session,
     if (!root) return IT_ERR_JSON;
 
     char cont_token[1024] = {0};
+    s_last_related_count = 0;
+    json_t *related = json_object_get(json_object_get(json_object_get(root, "contents"),
+                                      "twoColumnWatchNextResults"), "secondaryResults");
+    if (related) {
+        walk_innertube_json(related, 0, 0, s_last_related,
+                            sizeof(s_last_related) / sizeof(s_last_related[0]),
+                            &s_last_related_count);
+    }
+    vt_log(VT_LOG_INFO, "[InnerTube] /next related=%u first_duration=%u",
+           s_last_related_count, s_last_related_count ? s_last_related[0].duration : 0);
     walk_next_metadata(root, 0, out_channel, channel_sz,
                        out_avatar_url, avatar_sz,
                        cont_token, sizeof(cont_token),

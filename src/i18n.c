@@ -232,6 +232,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Región",
         [STR_STATUS_REGION_UPD]         = "Región actualizada",
         [STR_SET_REAR_TOUCH]            = "Panel tactil trasero",
+        [STR_SET_LEFT_HANDED]           = "Modo para zurdos",
+        [STR_PLAYER_RESUMED_AT]         = "Continuando desde",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -438,6 +440,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Region",
         [STR_STATUS_REGION_UPD]         = "Region updated",
         [STR_SET_REAR_TOUCH]            = "Rear touch pad",
+        [STR_SET_LEFT_HANDED]           = "Left-handed player mode",
+        [STR_PLAYER_RESUMED_AT]         = "Resumed at",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -644,6 +648,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Região",
         [STR_STATUS_REGION_UPD]         = "Região atualizada",
         [STR_SET_REAR_TOUCH]            = "Painel traseiro",
+        [STR_SET_LEFT_HANDED]           = "Player para canhotos",
+        [STR_PLAYER_RESUMED_AT]         = "Retomando em",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -850,6 +856,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Région",
         [STR_STATUS_REGION_UPD]         = "Région mise à jour",
         [STR_SET_REAR_TOUCH]            = "Pave tactile arriere",
+        [STR_SET_LEFT_HANDED]           = "Lecteur pour gaucher",
+        [STR_PLAYER_RESUMED_AT]         = "Reprise à",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1056,6 +1064,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Region",
         [STR_STATUS_REGION_UPD]         = "Region geändert",
         [STR_SET_REAR_TOUCH]            = "Hinteres Touchpad",
+        [STR_SET_LEFT_HANDED]           = "Linkshänder-Player",
+        [STR_PLAYER_RESUMED_AT]         = "Fortgesetzt bei",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1262,6 +1272,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Regione",
         [STR_STATUS_REGION_UPD]         = "Regione aggiornata",
         [STR_SET_REAR_TOUCH]            = "Touchpad posteriore",
+        [STR_SET_LEFT_HANDED]           = "Player per mancini",
+        [STR_PLAYER_RESUMED_AT]         = "Ripreso da",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1468,6 +1480,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "Регион",
         [STR_STATUS_REGION_UPD]         = "Регион изменён",
         [STR_SET_REAR_TOUCH]            = "Задняя сенсорная панель",
+        [STR_SET_LEFT_HANDED]           = "Плеер для левшей",
+        [STR_PLAYER_RESUMED_AT]         = "Продолжение с",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1674,6 +1688,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REGION]                = "地域",
         [STR_STATUS_REGION_UPD]         = "地域を変更しました",
         [STR_SET_REAR_TOUCH]            = "背面タッチパッド",
+        [STR_SET_LEFT_HANDED]           = "左利き用プレーヤー",
+        [STR_PLAYER_RESUMED_AT]         = "続きから再生",
     },
 };
 

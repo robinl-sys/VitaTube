@@ -7,9 +7,13 @@
 
 #define HISTORY_FILE "ux0:data/VitaTube/history.dat"
 #define HISTORY_MAGIC "VTH2"
+#define POSITIONS_FILE "ux0:data/VitaTube/positions.txt"
+#define POSITIONS_MAX 100
 
 static YoutubeVideo history_videos[HISTORY_MAX];
 static unsigned int history_total = 0;
+
+static void history_positions_forget(void);
 
 static int is_valid_history_video_id(const char *id)
 {
@@ -194,9 +198,79 @@ const YoutubeVideo *history_get(unsigned int index)
 
 void history_clear(void)
 {
+    remove("ux0:data/VitaTube/positions.txt");
+    history_positions_forget();
     history_total = 0;
     memset(history_videos, 0, sizeof(history_videos));
     remove(HISTORY_FILE);
     history_save_file();
     vt_log(VT_LOG_INFO, "[Historial] Historial vaciado");
+}
+
+/* Most recently watched first, one "id seconds" line per video. */
+typedef struct {
+    char id[20];
+    unsigned int seconds;
+} Position;
+
+static Position positions[POSITIONS_MAX];
+static unsigned int position_count;
+static int positions_loaded;
+
+static void positions_load(void)
+{
+    if (positions_loaded) return;
+    positions_loaded = 1;
+    FILE *file = fopen(POSITIONS_FILE, "r");
+    if (!file) return;
+    Position p;
+    while (position_count < POSITIONS_MAX &&
+           fscanf(file, "%19s %u", p.id, &p.seconds) == 2) {
+        positions[position_count++] = p;
+    }
+    fclose(file);
+}
+
+unsigned int history_position_get(const char *video_id)
+{
+    positions_load();
+    for (unsigned int i = 0; video_id && i < position_count; ++i) {
+        if (strcmp(positions[i].id, video_id) == 0) return positions[i].seconds;
+    }
+    return 0;
+}
+
+void history_position_set(const char *video_id, unsigned int seconds)
+{
+    if (!is_valid_history_video_id(video_id)) return;
+    positions_load();
+
+    unsigned int i = 0;
+    while (i < position_count && strcmp(positions[i].id, video_id) != 0) ++i;
+    if (i == position_count && seconds == 0) return;
+    if (i < position_count) {
+        memmove(&positions[i], &positions[i + 1],
+                (position_count - i - 1) * sizeof(positions[0]));
+        --position_count;
+    }
+    if (seconds > 0) {
+        if (position_count == POSITIONS_MAX) --position_count;
+        memmove(&positions[1], &positions[0], position_count * sizeof(positions[0]));
+        snprintf(positions[0].id, sizeof(positions[0].id), "%s", video_id);
+        positions[0].seconds = seconds;
+        ++position_count;
+    }
+
+    mkdir("ux0:data/VitaTube", 0777);
+    FILE *file = fopen(POSITIONS_FILE, "w");
+    if (!file) return;
+    for (i = 0; i < position_count; ++i) {
+        fprintf(file, "%s %u\n", positions[i].id, positions[i].seconds);
+    }
+    fclose(file);
+}
+
+static void history_positions_forget(void)
+{
+    position_count = 0;
 }

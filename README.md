@@ -24,6 +24,7 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - Shorts in a normal view or rotated to fill the whole screen
 - Google sign-in with a code you enter on your phone or PC; watch history is synced to your account
 - Buttons and touch controls
+- Videos resume where you left them
 - Interface in English, German, Spanish, Portuguese, French, Italian, Russian and Japanese
 
 ### What this fork changes
@@ -33,6 +34,8 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - A region setting for Trending and the signed-out Home feed
 - Confirm and back buttons follow the console's setting (relevant for Japanese consoles)
 - Thumbnails are cached on the memory card
+- A redesigned player with larger buttons, real suggested videos and a left-handed mode
+- A list to pick the region from
 - Improved translations, especially German
 - Timestamped logs from the last three runs
 

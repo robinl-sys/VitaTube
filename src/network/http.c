@@ -1630,6 +1630,40 @@ static int parse_m3u8_segment_list(const char *playlist, char ***out_urls, int *
     return (count > 0) ? 0 : -1;
 }
 
+static volatile unsigned int s_hls_start_request_ms;
+static volatile unsigned int s_hls_start_ms;
+
+void http_set_hls_start(unsigned int start_ms)
+{
+    s_hls_start_request_ms = start_ms;
+    s_hls_start_ms = 0;
+}
+
+unsigned int http_get_hls_start(void)
+{
+    return s_hls_start_ms;
+}
+
+/* Index of the segment that contains target_ms, from the #EXTINF durations.
+ * *start_ms receives the time at which that segment begins. */
+static int hls_segment_at(const char *playlist, unsigned int target_ms,
+                          int segments, unsigned int *start_ms)
+{
+    double elapsed = 0.0;
+    int index = 0;
+    const char *p = playlist;
+    *start_ms = 0;
+    while (index < segments - 1 && (p = strstr(p, "#EXTINF:")) != NULL) {
+        p += 8;
+        double duration = strtod(p, NULL);
+        if ((elapsed + duration) * 1000.0 > (double)target_ms) break;
+        elapsed += duration;
+        ++index;
+    }
+    *start_ms = (unsigned int)(elapsed * 1000.0);
+    return index;
+}
+
 static void free_segment_list(char **arr, int count)
 {
     if (!arr) return;
@@ -1994,6 +2028,14 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
         char **v_segs = NULL;
         int v_count = 0;
         parse_m3u8_segment_list((const char *)pl_buf.buf, &v_segs, &v_count);
+        int first = 0;
+        unsigned int first_ms = 0;
+        if (s_hls_start_request_ms > 0 && v_count > 0) {
+            first = hls_segment_at((const char *)pl_buf.buf, s_hls_start_request_ms,
+                                   v_count, &first_ms);
+        }
+        s_hls_start_request_ms = 0;
+        s_hls_start_ms = first_ms;
 
         char **a_segs = NULL;
         int a_count = 0;
@@ -2006,7 +2048,22 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
         pl_buf.buf = NULL;
 
         int total_segs = (a_count > 0 && a_count < v_count) ? a_count : v_count;
-        HlsVidPool *vid_pool = hls_vid_pool_start(v_segs, total_segs, ua, stop_flag);
+        /* leave out what lies before the start position */
+        char **v_run = v_segs;
+        char **a_run = a_segs;
+        int a_run_count = a_count;
+        if (first > 0 && first < total_segs) {
+            v_run += first;
+            total_segs -= first;
+            if (a_run_count > first) {
+                a_run += first;
+                a_run_count -= first;
+            } else {
+                a_run_count = 0;
+            }
+            vt_log(VT_LOG_INFO, "[HTTP-HLS] Resume at segment %d (%u ms)", first, first_ms);
+        }
+        HlsVidPool *vid_pool = hls_vid_pool_start(v_run, total_segs, ua, stop_flag);
         vt_log(VT_LOG_INFO, "[HTTP-HLS] VOD mux listo: video=%d segs, audio=%d segs (vid_hilos=%d, aud_hilo=%d)",
                v_count, a_count, vid_pool ? vid_pool->worker_count : 1, has_aud_worker);
 
@@ -2015,8 +2072,8 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
         if (total_segs > 0 && vid_pool) {
             int consecutive_err = 0;
             int aud_submitted = 0;
-            if (has_aud_worker && a_count > 0) {
-                hls_aud_worker_submit(&aud_w, a_segs[0], 20L);
+            if (has_aud_worker && a_run_count > 0) {
+                hls_aud_worker_submit(&aud_w, a_run[0], 20L);
                 aud_submitted = 1;
             }
 
@@ -2048,8 +2105,8 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                     alen = hls_aud_worker_wait(&aud_w);
                     aud_submitted = 0;
                     a_ptr = (alen > 0) ? aud_w.buf.buf : NULL;
-                } else if (slot_state == 2 && vlen > 0 && i < a_count) {
-                    alen = curl_fetch_dyn_reuse(curl, a_segs[i], ua, &a_buf_fallback, 20L);
+                } else if (slot_state == 2 && vlen > 0 && i < a_run_count) {
+                    alen = curl_fetch_dyn_reuse(curl, a_run[i], ua, &a_buf_fallback, 20L);
                     a_ptr = (alen > 0) ? a_buf_fallback.buf : NULL;
                 }
 
@@ -2118,9 +2175,9 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                 }
 
                 /* Prefetch inmediato del siguiente segmento de audio en paralelo */
-                if (has_aud_worker && (i + 1) < total_segs && (i + 1) < a_count &&
+                if (has_aud_worker && (i + 1) < total_segs && (i + 1) < a_run_count &&
                     (!stop_flag || !(*stop_flag))) {
-                    hls_aud_worker_submit(&aud_w, a_segs[i + 1], 20L);
+                    hls_aud_worker_submit(&aud_w, a_run[i + 1], 20L);
                     aud_submitted = 1;
                 }
 
@@ -2145,20 +2202,20 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
 
                 /* Lanzar descarga de audio en paralelo antes de bajar video */
                 int aud_submitted = 0;
-                if (has_aud_worker && i < a_count) {
-                    hls_aud_worker_submit(&aud_w, a_segs[i], 20L);
+                if (has_aud_worker && i < a_run_count) {
+                    hls_aud_worker_submit(&aud_w, a_run[i], 20L);
                     aud_submitted = 1;
                 }
 
-                int vlen = curl_fetch_dyn_reuse(curl, v_segs[i], ua, &v_buf, 20L);
+                int vlen = curl_fetch_dyn_reuse(curl, v_run[i], ua, &v_buf, 20L);
 
                 int alen = 0;
                 const uint8_t *a_ptr = NULL;
                 if (aud_submitted) {
                     alen = hls_aud_worker_wait(&aud_w);
                     a_ptr = (alen > 0) ? aud_w.buf.buf : NULL;
-                } else if (vlen > 0 && i < a_count) {
-                    alen = curl_fetch_dyn_reuse(curl, a_segs[i], ua, &a_buf_fallback, 20L);
+                } else if (vlen > 0 && i < a_run_count) {
+                    alen = curl_fetch_dyn_reuse(curl, a_run[i], ua, &a_buf_fallback, 20L);
                     a_ptr = (alen > 0) ? a_buf_fallback.buf : NULL;
                 }
 

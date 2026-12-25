@@ -50,6 +50,10 @@ void video_player_seek_to(uint64_t target_ms);
 void video_player_set_volume(unsigned int volume); // 0 a 100
 void video_player_set_loop(int loop_enabled);
 void video_player_set_video_id(const char *video_id);
+/* Begin the next video_player_open_av() at this position (HLS videos only). */
+void video_player_set_start(uint64_t start_ms);
+/* 1 once after a seek to before the loaded part: reopen at *target_ms. */
+int video_player_take_restart(uint64_t *target_ms);
 void video_player_restart_from_buffer(void);
 
 /**

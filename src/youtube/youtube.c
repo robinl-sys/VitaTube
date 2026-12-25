@@ -23,6 +23,7 @@ static char auth_username[64];
 static AuthSession s_oauth_session;
 static unsigned int max_quality = 720;
 static int autoplay_enabled = 1;
+static int left_handed = 0;
 static int rear_touch_enabled = 1;
 
 #define MAX_LOCAL_SUBS 32
@@ -415,6 +416,11 @@ static void load_config(void)
             if (sscanf(line + 9, "%d", &a) == 1) {
                 autoplay_enabled = (a != 0);
             }
+        } else if (strncmp(line, "left_handed=", 12) == 0) {
+            int l = 0;
+            if (sscanf(line + 12, "%d", &l) == 1) {
+                left_handed = (l != 0);
+            }
         } else if (strncmp(line, "rear_touch=", 11) == 0) {
             int r = 1;
             if (sscanf(line + 11, "%d", &r) == 1) {
@@ -622,19 +628,39 @@ static const struct { const char *code; const char *name; } s_regions[] = {
     {"DE", "Deutschland"}, {"AT", "Österreich"}, {"CH", "Schweiz"},
     {"US", "United States"}, {"GB", "United Kingdom"}, {"FR", "France"},
     {"ES", "España"}, {"IT", "Italia"}, {"PT", "Portugal"}, {"BR", "Brasil"},
-    {"MX", "México"}, {"AR", "Argentina"}, {"JP", "日本"}, {"RU", "Россия"}
+    {"MX", "México"}, {"AR", "Argentina"}, {"JP", "日本 (Japan)"}, {"RU", "Россия"}
 };
 #define REGION_COUNT (sizeof(s_regions) / sizeof(s_regions[0]))
 
-void youtube_cycle_region(void)
+unsigned int youtube_region_count(void)
 {
-    unsigned int next = 0;
-    if (!region_auto) {
-        while (next < REGION_COUNT && strcmp(s_regions[next].code, region_code) != 0) next++;
-        next = next < REGION_COUNT ? next + 1 : 0;
+    return REGION_COUNT + 1;
+}
+
+const char *youtube_region_option_label(unsigned int option)
+{
+    static char label[32];
+    if (option == 0) {
+        snprintf(label, sizeof(label), "Auto (%s)", detected_region);
+        return label;
     }
-    region_auto = next >= REGION_COUNT;
-    strcpy(region_code, region_auto ? detected_region : s_regions[next].code);
+    return option <= REGION_COUNT ? s_regions[option - 1].name : "";
+}
+
+unsigned int youtube_region_selected(void)
+{
+    if (region_auto) return 0;
+    for (unsigned int i = 0; i < REGION_COUNT; i++) {
+        if (strcmp(s_regions[i].code, region_code) == 0) return i + 1;
+    }
+    return 0;
+}
+
+void youtube_select_region(unsigned int option)
+{
+    if (option > REGION_COUNT) return;
+    region_auto = option == 0;
+    strcpy(region_code, region_auto ? detected_region : s_regions[option - 1].code);
     innertube_reset_feed_cache();
 }
 
@@ -1301,6 +1327,21 @@ void youtube_toggle_rear_touch(void)
     rear_touch_enabled = !rear_touch_enabled;
 }
 
+int youtube_left_handed(void)
+{
+    return left_handed;
+}
+
+void youtube_toggle_left_handed(void)
+{
+    left_handed = !left_handed;
+}
+
+unsigned int youtube_get_related(YoutubeVideo *out, unsigned int capacity)
+{
+    return innertube_get_last_related(out, capacity);
+}
+
 void youtube_save_config(void)
 {
     mkdir("ux0:data/VitaTube", 0777);
@@ -1318,6 +1359,7 @@ void youtube_save_config(void)
     fprintf(file, "max_quality=%u\n", max_quality);
     fprintf(file, "autoplay=%d\n", autoplay_enabled ? 1 : 0);
     fprintf(file, "rear_touch=%d\n", rear_touch_enabled);
+    fprintf(file, "left_handed=%d\n", left_handed);
     fprintf(file, "lang=%s\n", i18n_get_mode_code());
     fclose(file);
     vt_log(VT_LOG_INFO, "[Config] Guardado quality=%up autoplay=%d lang=%s",

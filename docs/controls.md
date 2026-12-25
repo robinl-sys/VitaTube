@@ -24,14 +24,18 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 
 ## Video player
 
+A video you left part-way starts again where you stopped (not live streams or Shorts). To start over, choose the playback time row in the player's settings and confirm.
+
+With "Left-handed player mode" turned on in Settings, the controls are on the left and the suggested videos on the right.
+
 | Input | Action |
 |---|---|
-| D-pad | Move between the progress bar, controls and related videos (10 s steps on the progress bar) |
+| D-pad | Move between the progress bar, controls and suggested videos (10 s steps on the progress bar) |
 | Cross | Show the controls, pause or resume, activate the selected button |
 | Circle | Close a menu, or stop the video and go back |
 | Square | Show or hide the controls |
 | L / R | Skip 10 s back or forward |
-| Touch | Tap the video to pause; tap the progress bar, buttons or related videos |
+| Touch | Tap to show the controls, tap the video again to hide them; tap buttons, the progress bar or a suggestion; drag the suggestions to scroll |
 
 ## Shorts
 

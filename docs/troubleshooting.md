@@ -7,6 +7,7 @@
 | `ux0:data/vitatube/auth.json` | Google sign-in tokens. Keep this file private. |
 | `ux0:data/VitaTube/config.ini` | Settings |
 | `ux0:data/VitaTube/history.dat` | Local watch history |
+| `ux0:data/VitaTube/positions.txt` | Where to resume the last 100 videos; cleared together with the history |
 | `ux0:data/VitaTube/searches.txt` | Recent searches |
 | `ux0:data/VitaTube/subscriptions.txt` | Locally stored subscriptions |
 | `ux0:data/VitaTube/thumbs/` | Thumbnail cache; files are removed after 7 days, and it is safe to delete |

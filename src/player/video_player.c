@@ -72,7 +72,10 @@ static int s_has_queued_seek = 0;
 static uint64_t s_queued_seek_ms = 0;
 static unsigned int s_seek_debounce_frames = 0;
 
-static uint64_t s_current_time_ms = 0;
+static uint64_t s_current_time_ms = 0;  /* relative to where the stream starts */
+static uint64_t s_start_request_ms = 0;
+static uint64_t s_restart_target_ms = 0;
+static int s_restart_wanted = 0;
 static uint64_t s_duration_ms = 0;
 static uint64_t s_pending_seek_ms = 0;
 static unsigned int s_current_volume = 80;
@@ -393,6 +396,7 @@ static int ensure_mpv_initialized(void)
         mpv_set_option_string(s_mpv, "sub", "no");
         /* Cache amplio en RAM (12 MiB adelante + 12 MiB atras) para retrocesos fluidos sin recargar */
         mpv_set_option_string(s_mpv, "cache", "yes");
+        mpv_set_option_string(s_mpv, "rebase-start-time", "yes");
         mpv_set_option_string(s_mpv, "demuxer-max-bytes", "12MiB");
         mpv_set_option_string(s_mpv, "demuxer-max-back-bytes", "12MiB");
         mpv_set_option_string(s_mpv, "cache-secs", "120");
@@ -553,6 +557,19 @@ void video_player_shutdown(void)
     vt_log(VT_LOG_INFO, "[VideoPlayer] Shutdown completado");
 }
 
+void video_player_set_start(uint64_t start_ms)
+{
+    s_start_request_ms = start_ms;
+}
+
+int video_player_take_restart(uint64_t *target_ms)
+{
+    if (!s_restart_wanted) return 0;
+    s_restart_wanted = 0;
+    *target_ms = s_restart_target_ms;
+    return 1;
+}
+
 int video_player_open_av(const char *video_url, const char *audio_url)
 {
     if (!video_url || !video_url[0]) {
@@ -579,6 +596,9 @@ int video_player_open_av(const char *video_url, const char *audio_url)
     s_status = VPLAYER_BUFFERING;
     s_stage = PLAYER_STAGE_DOWNLOADING;
     s_current_time_ms = 0;
+    http_set_hls_start((unsigned int)s_start_request_ms);
+    s_start_request_ms = 0;
+    s_restart_wanted = 0;
     s_duration_ms = 0;
     s_obs_seeking = 0;
     s_obs_eof = 0;
@@ -806,6 +826,17 @@ static void perform_safe_seek_to_sec(double target_sec, const char *mode_label, 
         target_sec = 0.0;
     }
 
+    /* from here on relative to the start of the loaded stream */
+    double start_sec = (double)http_get_hls_start() / 1000.0;
+    if (start_sec > 0.0) {
+        if (target_sec < start_sec) {
+            s_restart_target_ms = (uint64_t)(target_sec * 1000.0);
+            s_restart_wanted = 1;
+            return;
+        }
+        target_sec -= start_sec;
+    }
+
     if (!s_download_completed && target_sec > real_cur_sec) {
         double cache_end_sec = -1.0;
         if (mpv_get_property(s_mpv, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &cache_end_sec) < 0 ||
@@ -868,7 +899,8 @@ void video_player_seek(int64_t delta_seconds)
         }
     }
 
-    perform_safe_seek_to_sec(base_sec + (double)delta_seconds, "relativo", 10);
+    perform_safe_seek_to_sec(base_sec + (double)http_get_hls_start() / 1000.0 +
+                             (double)delta_seconds, "relativo", 10);
 }
 
 void video_player_seek_to(uint64_t target_ms)
@@ -923,12 +955,12 @@ const char *video_player_get_notice(void)
 
 uint64_t video_player_get_current_time(void)
 {
-    return s_current_time_ms;
+    return s_file_loaded ? s_current_time_ms + http_get_hls_start() : 0;
 }
 
 uint64_t video_player_get_duration(void)
 {
-    return s_duration_ms;
+    return s_duration_ms ? s_duration_ms + http_get_hls_start() : 0;
 }
 
 uint32_t video_player_get_buffered_bytes(void)
@@ -1084,6 +1116,13 @@ void video_player_update(void)
                 break;
             }
             case MPV_EVENT_FILE_LOADED: {
+                if (http_get_hls_start() > 0) {
+                    char resumed[64];
+                    unsigned int at = http_get_hls_start() / 1000;
+                    snprintf(resumed, sizeof(resumed), "%s %u:%02u",
+                             i18n_str(STR_PLAYER_RESUMED_AT), at / 60, at % 60);
+                    set_player_notice(resumed, 180);
+                }
                 char *hw_cur = mpv_get_property_string(s_mpv, "hwdec-current");
                 char *vcodec = mpv_get_property_string(s_mpv, "video-codec");
                 vt_log(VT_LOG_INFO, "[VideoPlayer] MPV_EVENT_FILE_LOADED exitoso (hwdec=%s codec=%s)",

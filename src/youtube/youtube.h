@@ -147,8 +147,11 @@ int youtube_parse_videos(const char *json, YoutubeVideo *videos,
 int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,
                                unsigned int size);
 const char *youtube_region(void);
-/* Settings row: next region (the list ends in "Auto") and its display name. */
-void youtube_cycle_region(void);
+/* Region choices of the settings row; option 0 is "Auto". */
+unsigned int youtube_region_count(void);
+const char *youtube_region_option_label(unsigned int option);
+unsigned int youtube_region_selected(void);
+void youtube_select_region(unsigned int option);
 const char *youtube_region_setting_label(void);
 const char *youtube_username(void);
 unsigned int youtube_max_quality(void);
@@ -160,6 +163,10 @@ void youtube_cycle_quality(void);
 int youtube_autoplay(void);
 void youtube_toggle_autoplay(void);
 int youtube_rear_touch(void);
+int youtube_left_handed(void);
+void youtube_toggle_left_handed(void);
+/* Suggestions that came with the last youtube_get_comments() call. */
+unsigned int youtube_get_related(YoutubeVideo *out, unsigned int capacity);
 void youtube_toggle_rear_touch(void);
 void youtube_save_config(void);
 

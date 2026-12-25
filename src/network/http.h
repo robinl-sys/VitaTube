@@ -29,6 +29,10 @@ int http_get_auth(const char *url, const char *token, char *response,
 int http_post_json(const char *url, const char *body, const char *token,
                    char *response, unsigned int response_size);
 int http_get_binary(const char *url, void *response, unsigned int response_size);
+/* Start the next HLS VOD download at this time instead of the beginning. */
+void http_set_hls_start(unsigned int start_ms);
+/* Time in the video at which that download actually begins. */
+unsigned int http_get_hls_start(void);
 void http_set_preferred_quality(unsigned int max_quality);
 void http_set_preferred_fps(unsigned int max_fps);
 unsigned int http_get_preferred_fps(void);
