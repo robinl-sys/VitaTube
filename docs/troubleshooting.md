@@ -9,7 +9,9 @@
 | `ux0:data/VitaTube/history.dat` | Local watch history |
 | `ux0:data/VitaTube/positions.txt` | Where to resume the last 100 videos; cleared together with the history |
 | `ux0:data/VitaTube/searches.txt` | Recent searches |
-| `ux0:data/VitaTube/subscriptions.txt` | Locally stored subscriptions |
+| `ux0:data/VitaTube/subscriptions.txt` | Channels subscribed to without an account, on this console only |
+| `ux0:data/VitaTube/account_channels.txt` | Copy of the account's list of subscribed channels; removed when signing out |
+| `ux0:data/VitaTube/account_profile.txt`, `account_picture.jpg` | Name and picture of the account; removed when signing out |
 | `ux0:data/VitaTube/thumbs/` | Thumbnail cache; files are removed after 7 days, and it is safe to delete |
 | `ux0:data/VitaTube/stream.mp4`, `audio.m4a` | Temporary download of the current video |
 | `ux0:data/VitaTube/vitatube.log` | Log of the current run |

@@ -149,7 +149,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Navegar    [X] Abrir    [S] Descripcion    [O] Volver",
 
         [STR_OAUTH_TITLE]             = "Cuenta de YouTube (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Estado: Sesion activa y sincronizada con InnerTube",
+        [STR_OAUTH_ACTIVE]            = "Sesión iniciada",
         [STR_OAUTH_SIGNOUT]           = "[X] Cerrar sesion",
         [STR_OAUTH_CONNECTING]        = "Conectando con Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. En tu telefono o PC, abre el navegador y entra a:",
@@ -242,6 +242,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Videos que me gustan",
         [STR_LIST_EMPTY]                = "No hay nada aquí",
         [STR_LIST_FAILED]               = "No se pudo cargar",
+        [STR_SUBSCRIPTION_FAILED]       = "No se pudo cambiar la suscripción",
+        [STR_RATING_FAILED]             = "No se pudo guardar la valoración",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -365,7 +367,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Navigate    [X] Open    [S] Description    [O] Back",
 
         [STR_OAUTH_TITLE]             = "YouTube Account (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Status: Active session synced with InnerTube",
+        [STR_OAUTH_ACTIVE]            = "Signed in",
         [STR_OAUTH_SIGNOUT]           = "[X] Sign out",
         [STR_OAUTH_CONNECTING]        = "Connecting to Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. On your phone or PC, open a browser and go to:",
@@ -458,6 +460,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Liked videos",
         [STR_LIST_EMPTY]                = "Nothing here yet",
         [STR_LIST_FAILED]               = "Could not be loaded",
+        [STR_SUBSCRIPTION_FAILED]       = "The subscription could not be changed",
+        [STR_RATING_FAILED]             = "The rating could not be saved",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -581,7 +585,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Navegar    [X] Abrir    [S] Descricao    [O] Voltar",
 
         [STR_OAUTH_TITLE]             = "Conta YouTube (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Status: Sessao ativa sincronizada",
+        [STR_OAUTH_ACTIVE]            = "Conectado",
         [STR_OAUTH_SIGNOUT]           = "[X] Sair da conta",
         [STR_OAUTH_CONNECTING]        = "Conectando ao Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. No celular ou PC, abra o navegador e acesse:",
@@ -674,6 +678,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Vídeos marcados com Gostei",
         [STR_LIST_EMPTY]                = "Nada aqui ainda",
         [STR_LIST_FAILED]               = "Não foi possível carregar",
+        [STR_SUBSCRIPTION_FAILED]       = "Não foi possível alterar a inscrição",
+        [STR_RATING_FAILED]             = "Não foi possível salvar a avaliação",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -797,7 +803,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Naviguer    [X] Ouvrir    [S] Description    [O] Retour",
 
         [STR_OAUTH_TITLE]             = "Compte YouTube (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Statut : Session active synchronisee",
+        [STR_OAUTH_ACTIVE]            = "Connecté",
         [STR_OAUTH_SIGNOUT]           = "[X] Deconnexion",
         [STR_OAUTH_CONNECTING]        = "Connexion a Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. Sur telephone ou PC, ouvrez le navigateur sur :",
@@ -890,6 +896,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Vidéos J'aime",
         [STR_LIST_EMPTY]                = "Rien ici pour le moment",
         [STR_LIST_FAILED]               = "Échec du chargement",
+        [STR_SUBSCRIPTION_FAILED]       = "Impossible de modifier l'abonnement",
+        [STR_RATING_FAILED]             = "Impossible d'enregistrer l'avis",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1013,7 +1021,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Navigieren    [X] Öffnen    [S] Beschreibung    [O] Zurück",
 
         [STR_OAUTH_TITLE]             = "YouTube-Konto (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Status: Aktive Sitzung synchronisiert",
+        [STR_OAUTH_ACTIVE]            = "Angemeldet",
         [STR_OAUTH_SIGNOUT]           = "[X] Abmelden",
         [STR_OAUTH_CONNECTING]        = "Verbindung zu Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. Öffne am Handy oder PC den Browser und gehe zu:",
@@ -1106,6 +1114,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Videos, die ich mag",
         [STR_LIST_EMPTY]                = "Hier ist noch nichts",
         [STR_LIST_FAILED]               = "Konnte nicht geladen werden",
+        [STR_SUBSCRIPTION_FAILED]       = "Das Abo konnte nicht geändert werden",
+        [STR_RATING_FAILED]             = "Die Bewertung konnte nicht gespeichert werden",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1229,7 +1239,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Naviga    [X] Apri    [S] Descrizione    [O] Indietro",
 
         [STR_OAUTH_TITLE]             = "Account YouTube (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Stato: Sessione attiva sincronizzata",
+        [STR_OAUTH_ACTIVE]            = "Accesso effettuato",
         [STR_OAUTH_SIGNOUT]           = "[X] Disconnetti",
         [STR_OAUTH_CONNECTING]        = "Connessione a Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. Su telefono o PC, apri il browser e vai su:",
@@ -1322,6 +1332,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Video piaciuti",
         [STR_LIST_EMPTY]                = "Ancora niente qui",
         [STR_LIST_FAILED]               = "Caricamento non riuscito",
+        [STR_SUBSCRIPTION_FAILED]       = "Impossibile modificare l'iscrizione",
+        [STR_RATING_FAILED]             = "Impossibile salvare la valutazione",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1445,7 +1457,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] Выбор    [X] Открыть    [S] Описание    [O] Назад",
 
         [STR_OAUTH_TITLE]             = "Аккаунт YouTube (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "Статус: Активная сессия синхронизирована",
+        [STR_OAUTH_ACTIVE]            = "Вход выполнен",
         [STR_OAUTH_SIGNOUT]           = "[X] Выйти",
         [STR_OAUTH_CONNECTING]        = "Подключение к Google OAuth 2.0...",
         [STR_OAUTH_STEP1]             = "1. Откройте браузер на телефоне или ПК:",
@@ -1538,6 +1550,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "Понравившиеся",
         [STR_LIST_EMPTY]                = "Здесь пока пусто",
         [STR_LIST_FAILED]               = "Не удалось загрузить",
+        [STR_SUBSCRIPTION_FAILED]       = "Не удалось изменить подписку",
+        [STR_RATING_FAILED]             = "Не удалось сохранить оценку",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1661,7 +1675,7 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_CH_FOOTER_HINT]          = "[D] 移動    [X] 開く    [S] 概要    [O] 戻る",
 
         [STR_OAUTH_TITLE]             = "YouTubeアカウント (Google OAuth 2.0)",
-        [STR_OAUTH_ACTIVE]            = "状態: ログイン済み (InnerTube同期)",
+        [STR_OAUTH_ACTIVE]            = "ログイン済み",
         [STR_OAUTH_SIGNOUT]           = "[X] ログアウト",
         [STR_OAUTH_CONNECTING]        = "Google OAuth 2.0 に接続中...",
         [STR_OAUTH_STEP1]             = "1. スマホやPCのブラウザで次を開いてください:",
@@ -1754,6 +1768,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_LIKED_VIDEOS]              = "高く評価した動画",
         [STR_LIST_EMPTY]                = "まだ何もありません",
         [STR_LIST_FAILED]               = "読み込めませんでした",
+        [STR_SUBSCRIPTION_FAILED]       = "チャンネル登録を変更できませんでした",
+        [STR_RATING_FAILED]             = "評価を保存できませんでした",
     },
 };
 

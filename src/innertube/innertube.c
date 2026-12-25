@@ -132,6 +132,19 @@ static char *build_innertube_request_json(InnerTubeClientType client_type,
     if (params && params[0]) {
         if (strncmp(params, "CONT:", 5) == 0) {
             json_object_set_new(root, "continuation", json_string(params + 5));
+        } else if (strncmp(params, "CHANNEL:", 8) == 0 && strlen(params) >= 32) {
+            /* the channel to subscribe to, and what goes with it */
+            json_t *channels = json_array();
+            json_array_append_new(channels, json_stringn(params + 8, 24));
+            json_object_set_new(root, "channelIds", channels);
+            json_object_set_new(root, "params", json_string(params + 32));
+        } else if (strncmp(params, "RATE:", 5) == 0) {
+            json_object_set_new(root, "target", json_pack("{s:s}", "videoId", params + 5));
+        } else if (strncmp(params, "WATCH:", 6) == 0) {
+            json_object_set_new(root, "videoId", json_string(params + 6));
+        } else if (strcmp(params, "ACCOUNTS") == 0) {
+            json_object_set_new(root, "accountReadMask",
+                                json_pack("{s:b,s:b}", "returnOwner", 1, "returnBrandAccounts", 1));
         } else {
             json_object_set_new(root, "params", json_string(params));
         }
@@ -2431,7 +2444,8 @@ static void walk_playlists(json_t *node, int depth, YoutubeVideo *out,
 static InnerTubeStatus fetch_list_page(AuthSession *session, const char *browse_id,
                                        const char *hl, const char *gl, int playlists,
                                        YoutubeVideo *out_items, unsigned int capacity,
-                                       unsigned int *count, char *more, size_t more_size)
+                                       unsigned int *count, char *more, size_t more_size,
+                                       json_t **answer)
 {
     char params[YOUTUBE_MORE_SIZE + 8] = "";
     if (more[0]) snprintf(params, sizeof(params), "CONT:%s", more);
@@ -2449,13 +2463,222 @@ static InnerTubeStatus fetch_list_page(AuthSession *session, const char *browse_
     json_t *contents = json_object_get((json_t *)root, previous[0] ? "continuationContents" : "contents");
     if (!contents) contents = (json_t *)root;
     if (playlists) walk_playlists(contents, 0, out_items, capacity, count);
-    else walk_innertube_json(contents, 0, 2, out_items, capacity, count);
+    else walk_innertube_json(contents, 0, answer ? 0 : 2, out_items, capacity, count);
     /* a page without anything new is the end */
-    if (*count > before) extract_browse_continuation(contents, 0, previous, more, more_size);
-    else if (!previous[0]) log_json_shape(browse_id, (json_t *)root);
+    if (*count > before || answer) extract_browse_continuation(contents, 0, previous, more, more_size);
+    if (*count == before && !previous[0]) log_json_shape(browse_id, (json_t *)root);
     vt_log(VT_LOG_INFO, "[InnerTube] list %.12s: +%u, more=%d", browse_id, *count - before, more[0] != '\0');
-    json_decref((json_t *)root);
+    if (answer) *answer = (json_t *)root;
+    else json_decref((json_t *)root);
     return IT_OK;
+}
+
+InnerTubeStatus innertube_subscription_videos(AuthSession *session,
+                                              const char *hl, const char *gl,
+                                              YoutubeVideo *out_items, unsigned int capacity,
+                                              unsigned int *count, char *more, size_t more_size,
+                                              YoutubeVideo *channels, unsigned int channel_capacity,
+                                              unsigned int *channel_count)
+{
+    unsigned int before = *count;
+    InnerTubeStatus st;
+    /* a part can hold nothing but Shorts, which are left out */
+    for (int part = 0; part < 4; ++part) {
+        json_t *answer = NULL;
+        int first = more[0] == '\0';
+        st = fetch_list_page(session, INNERTUBE_BROWSE_SUBSCRIPTIONS, hl, gl, 0,
+                             out_items, capacity, count, more, more_size, &answer);
+        if (st != IT_OK) break;
+        if (first && channels) {
+            walk_channel_tabs(json_object_get(answer, "contents"), 0,
+                              channels, channel_capacity, channel_count);
+        }
+        json_decref(answer);
+        if (*count > before || !more[0]) break;
+    }
+    return *count > before ? IT_OK : st;
+}
+
+/* 1 or 0 if the answer tells whether the channel is subscribed to, else -1. */
+static int find_subscribed_flag(json_t *node, int depth)
+{
+    int flag = -1;
+    if (!node || depth > 16) return flag;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) {
+            if ((flag = find_subscribed_flag(value, depth + 1)) >= 0) return flag;
+        }
+    } else if (json_is_object(node)) {
+        const char *key;
+        json_t *value;
+        json_t *own = json_object_get(node, "subscribed");
+        if (json_is_boolean(own)) return json_is_true(own);
+        json_object_foreach(node, key, value) {
+            if ((flag = find_subscribed_flag(value, depth + 1)) >= 0) return flag;
+        }
+    }
+    return flag;
+}
+
+InnerTubeStatus innertube_set_subscription(AuthSession *session, const char *channel_id,
+                                           int subscribe, const char *hl, const char *gl)
+{
+    if (!session || !session->logged_in || !channel_id || strlen(channel_id) != 24) {
+        return IT_ERR_UNAUTHORIZED;
+    }
+    char params[64];
+    /* the second part is what the TV app's own buttons send */
+    snprintf(params, sizeof(params), "CHANNEL:%s%s", channel_id, subscribe ? "EgIIAhgA" : "CgIIAhgA");
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint(
+        subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
+        session, IT_CLIENT_TV, hl, gl, NULL, NULL, params, &root);
+    if (st != IT_OK) return st;
+
+    /* "200 OK" alone does not mean that it was done */
+    int flag = find_subscribed_flag((json_t *)root, 0);
+    char keys[160] = "";
+    const char *key;
+    json_t *value;
+    json_object_foreach((json_t *)root, key, value) {
+        size_t used = strlen(keys);
+        snprintf(keys + used, sizeof(keys) - used, "%s ", key);
+    }
+    vt_log(VT_LOG_INFO, "[InnerTube] subscription: now=%d, answer has %s", flag, keys);
+    int refused = (flag >= 0 && flag != (subscribe != 0)) ||
+                  json_object_get((json_t *)root, "error") != NULL;
+    json_decref((json_t *)root);
+    return refused ? IT_ERR_NETWORK : IT_OK;
+}
+
+InnerTubeStatus innertube_rate_video(AuthSession *session, const char *video_id, int rating,
+                                     const char *hl, const char *gl)
+{
+    if (!session || !session->logged_in || !video_id || !video_id[0]) return IT_ERR_UNAUTHORIZED;
+    char params[32];
+    snprintf(params, sizeof(params), "RATE:%s", video_id);
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint(
+        rating > 0 ? "like/like" : rating < 0 ? "like/dislike" : "like/removelike",
+        session, IT_CLIENT_TV, hl, gl, NULL, NULL, params, &root);
+    if (st == IT_OK && json_object_get((json_t *)root, "error")) st = IT_ERR_NETWORK;
+    json_decref((json_t *)root);
+    return st;
+}
+
+/* The like button of this video; others can be in the answer as well. */
+static const char *find_like_status(json_t *node, const char *video_id, int depth)
+{
+    const char *found = NULL;
+    if (!node || depth > 24) return NULL;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) {
+            if ((found = find_like_status(value, video_id, depth + 1)) != NULL) return found;
+        }
+    } else if (json_is_object(node)) {
+        json_t *button = json_object_get(node, "likeButtonRenderer");
+        const char *id = json_string_value(
+            json_object_get(json_object_get(button, "target"), "videoId"));
+        if (id && strcmp(id, video_id) == 0 &&
+            (found = json_string_value(json_object_get(button, "likeStatus"))) != NULL) {
+            return found;
+        }
+        const char *key;
+        json_t *value;
+        json_object_foreach(node, key, value) {
+            if ((found = find_like_status(value, video_id, depth + 1)) != NULL) return found;
+        }
+    }
+    return NULL;
+}
+
+InnerTubeStatus innertube_video_rating(AuthSession *session, const char *video_id,
+                                       const char *hl, const char *gl, int *rating)
+{
+    if (!session || !session->logged_in) return IT_ERR_UNAUTHORIZED;
+    char params[32];
+    snprintf(params, sizeof(params), "WATCH:%s", video_id);
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("next", session, IT_CLIENT_TV, hl, gl,
+                                                 NULL, NULL, params, &root);
+    if (st != IT_OK) return st;
+    const char *status = find_like_status((json_t *)root, video_id, 0);
+    if (status) {
+        *rating = strcmp(status, "LIKE") == 0 ? 1 : strcmp(status, "DISLIKE") == 0 ? -1 : 0;
+    }
+    json_decref((json_t *)root);
+    return status ? IT_OK : IT_ERR_JSON;
+}
+
+/* The account the token is for is the selected one; else the first. */
+static void find_account_item(json_t *node, int depth, json_t **item, int *count)
+{
+    if (!node || depth > 16) return;
+    if (json_is_array(node)) {
+        size_t i;
+        json_t *value;
+        json_array_foreach(node, i, value) find_account_item(value, depth + 1, item, count);
+    } else if (json_is_object(node)) {
+        json_t *own = json_object_get(node, "accountItem");
+        if (own && json_object_get(own, "accountName")) {
+            ++*count;
+            if (!*item || (json_is_true(json_object_get(own, "isSelected")) &&
+                           !json_is_true(json_object_get(*item, "isSelected")))) {
+                *item = own;
+            }
+            return;
+        }
+        const char *key;
+        json_t *value;
+        json_object_foreach(node, key, value) find_account_item(value, depth + 1, item, count);
+    }
+}
+
+InnerTubeStatus innertube_account_profile(AuthSession *session, const char *hl, const char *gl,
+                                          char *name, size_t name_size,
+                                          char *picture_url, size_t url_size)
+{
+    name[0] = picture_url[0] = '\0';
+    if (!session || !session->logged_in) return IT_ERR_UNAUTHORIZED;
+    void *root = NULL;
+    InnerTubeStatus st = innertube_post_endpoint("account/accounts_list", session, IT_CLIENT_TV,
+                                                 hl, gl, NULL, NULL, "ACCOUNTS", &root);
+    if (st != IT_OK) return st;
+
+    json_t *item = NULL;
+    int count = 0;
+    find_account_item((json_t *)root, 0, &item, &count);
+    json_t *title = json_object_get(item, "accountName");
+    const char *text = json_string_value(json_object_get(title, "simpleText"));
+    if (!text) {
+        text = json_string_value(json_object_get(
+            json_array_get(json_object_get(title, "runs"), 0), "text"));
+    }
+    if (text) snprintf(name, name_size, "%s", text);
+
+    char url[512] = "";
+    pick_best_source_url(json_object_get(json_object_get(item, "accountPhoto"), "thumbnails"),
+                         0, url, sizeof(url), 0);
+    /* small enough to be drawn small: "=s216-c" or "/s216-c" */
+    char *size = strstr(url, "=s");
+    if (!size) size = strstr(url, "/s");
+    while (size && !(size[2] >= '0' && size[2] <= '9')) size = strstr(size + 2, "/s");
+    if (size) {
+        const char *rest = size + 2;
+        while (*rest >= '0' && *rest <= '9') ++rest;
+        snprintf(picture_url, url_size, "%.*ss120%s", (int)(size + 1 - url), url, rest);
+    } else {
+        snprintf(picture_url, url_size, "%s", url);
+    }
+    vt_log(VT_LOG_INFO, "[InnerTube] account: %d in the list, selected=%d, name=%d, picture=%d",
+           count, json_is_true(json_object_get(item, "isSelected")),
+           name[0] != '\0', picture_url[0] != '\0');
+    json_decref((json_t *)root);
+    return name[0] ? IT_OK : IT_ERR_JSON;
 }
 
 InnerTubeStatus innertube_playlists(AuthSession *session,
@@ -2466,11 +2689,11 @@ InnerTubeStatus innertube_playlists(AuthSession *session,
     int first = more[0] == '\0';
     unsigned int before = *count;
     InnerTubeStatus st = fetch_list_page(session, "FEplaylist_aggregation", hl, gl, 1,
-                                         out_items, capacity, count, more, more_size);
+                                         out_items, capacity, count, more, more_size, NULL);
     if (first && *count == before) {
         more[0] = '\0';
         st = fetch_list_page(session, "FElibrary", hl, gl, 1,
-                             out_items, capacity, count, more, more_size);
+                             out_items, capacity, count, more, more_size, NULL);
     }
     return st;
 }
@@ -2483,7 +2706,7 @@ InnerTubeStatus innertube_playlist_videos(AuthSession *session, const char *play
     char browse_id[104];
     snprintf(browse_id, sizeof(browse_id), "VL%s", playlist_id);
     return fetch_list_page(session, browse_id, hl, gl, 0,
-                           out_items, capacity, count, more, more_size);
+                           out_items, capacity, count, more, more_size, NULL);
 }
 
 InnerTubeStatus innertube_search_shorts(AuthSession *session,

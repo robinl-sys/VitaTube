@@ -16,6 +16,7 @@
 #include "home.h"
 #include "button_icons_data.h"
 #include "youtube.h"
+#include "account.h"
 #include "innertube.h"
 #include "history.h"
 #include "audio.h"
@@ -215,6 +216,8 @@ enum PlayerCtrlButton {
     PLAYER_BTN_COUNT = 12
 };
 
+typedef struct { float x, y, w, h; } PlayerRect;
+
 static int player_focus_section = PLAYER_FOCUS_CONTROLS;
 static int player_focus_btn = PLAYER_BTN_PLAY;
 static int player_carousel_idx = 0;
@@ -395,8 +398,13 @@ static char search_worker_query[128];
 static unsigned int loading_frame;
 static int previous_back_touch_y = -1;
 static unsigned int anim_tick = 0;
-static YoutubeVideo subs_videos[ONLINE_VIDEO_CAPACITY];
-static vita2d_texture *subs_thumbnails[ONLINE_VIDEO_CAPACITY];
+#define SUBS_CAPACITY 1000
+static YoutubeVideo subs_videos[SUBS_CAPACITY];
+static vita2d_texture *subs_thumbnails[SUBS_CAPACITY];
+static unsigned char subs_thumb_missing[SUBS_CAPACITY];
+static char subs_more[YOUTUBE_MORE_SIZE];
+/* subscribed or unsubscribed since: load it anew when it is opened next */
+static int subs_feed_stale;
 static unsigned int subs_video_count = 0;
 static volatile unsigned int subs_thumbnail_index = 0;
 static volatile int subs_thumbnail_bytes = 0;
@@ -626,8 +634,8 @@ static const char *sidebar_items[] = {
 
 static void clear_thumbnails(vita2d_texture **textures)
 {
-    const unsigned int capacity = textures == search_thumbnails
-        ? SEARCH_LIST_CAPACITY : ONLINE_VIDEO_CAPACITY;
+    const unsigned int capacity = textures == search_thumbnails ? SEARCH_LIST_CAPACITY
+        : textures == subs_thumbnails ? SUBS_CAPACITY : ONLINE_VIDEO_CAPACITY;
     unsigned int i;
     int any_freed = 0;
 
@@ -1000,7 +1008,8 @@ static int subs_worker(SceSize args, void *arg)
     (void)args;
     (void)arg;
 
-    result = youtube_subscriptions(subs_videos, FEED_FETCH_CAPACITY);
+    subs_more[0] = '\0';
+    result = youtube_subscriptions(subs_videos, 0, SUBS_CAPACITY, subs_more);
     if (subs_worker_cancel || subs_worker_state == -2) return 0;
     if (result <= 0) {
         subs_worker_state = -1;
@@ -1019,7 +1028,18 @@ static int subs_worker(SceSize args, void *arg)
                 subs_thumbnail_buffer, sizeof(subs_thumbnail_buffer));
             if (subs_worker_cancel || subs_worker_state == -2) break;
             subs_thumbnail_bytes = bytes;
-            subs_worker_state = bytes > 0 ? 4 : 5;
+            /* the list can have been dropped in the meantime */
+            if (subs_worker_state == 3) subs_worker_state = bytes > 0 ? 4 : 5;
+        } else if (subs_worker_state == 9) {
+            unsigned int count = subs_video_count;
+            int added = youtube_subscriptions(subs_videos, count, SUBS_CAPACITY, subs_more);
+            if (subs_worker_cancel) break;
+            if (subs_worker_state == 9) {
+                if (added > 0) subs_video_count = count + (unsigned int)added;
+                else subs_more[0] = '\0';
+                log_event("subs_more added=%d more=%d", added, subs_more[0] != '\0');
+                subs_worker_state = 0;
+            }
         } else {
             sceKernelDelayThread(15000);
         }
@@ -1042,6 +1062,7 @@ static void start_subs_request(void)
         subs_thread = -1;
     }
     subs_worker_cancel = 0;
+    subs_feed_stale = 0;
     subs_worker_state = 1;
     subs_thread = sceKernelCreateThread("VitaTubeSubs", subs_worker,
                                         0x10000100, 256 * 1024, 0, 0, NULL);
@@ -1055,41 +1076,78 @@ static void start_subs_request(void)
     }
 }
 
+/* What a long list on the screen needs next: 3 for the picture of *picture,
+ * 9 for the next part of the list, 0 for nothing. Lets go of pictures far off. */
+static int next_list_step(const YoutubeVideo *videos, vita2d_texture **textures,
+                          const unsigned char *missing, unsigned int video_count,
+                          int has_more, volatile unsigned int *picture)
+{
+    int row = (int)(scroll_px / CARD_PITCH_Y);
+    int count = (int)video_count;
+    int waited = 0;
+    for (int i = 0; i < count; ++i) {
+        int item_row = i / CARD_COLUMNS;
+        if (textures[i] && (item_row < row - 5 || item_row > row + 7)) {
+            if (!waited) vita2d_wait_rendering_done();
+            waited = 1;
+            vita2d_free_texture(textures[i]);
+            textures[i] = NULL;
+        }
+    }
+    /* ahead of the pictures, so that scrolling does not run into the end */
+    if (has_more && (row + 10) * CARD_COLUMNS >= count) return 9;
+    /* the visible rows and the next ones first, then the ones above */
+    for (int pass = 0; pass < 2; ++pass) {
+        int from = (pass ? row - 3 : row) * CARD_COLUMNS;
+        int to = (pass ? row : row + 5) * CARD_COLUMNS;
+        for (int i = from < 0 ? 0 : from; i < to && i < count; ++i) {
+            if (textures[i] || missing[i] || !videos[i].id[0]) continue;
+            *picture = (unsigned int)i;
+            return 3;
+        }
+    }
+    return 0;
+}
+
+/* Another account or region: the feed is loaded anew. */
+static void drop_subs_feed(void)
+{
+    subs_video_count = 0;
+    subs_worker_state = 0;
+}
+
 static void update_subs_loading(void)
 {
     if (subs_worker_state == 2) {
         clear_thumbnails(subs_thumbnails);
-        subs_thumbnail_index = 0;
-        subs_worker_state = subs_video_count > 0 ? 3 : 0;
+        memset(subs_thumb_missing, 0, sizeof(subs_thumb_missing));
+        subs_worker_state = 0;
+        status_message = i18n_str(STR_STATUS_SUBS_READY);
     } else if (subs_worker_state == 4) {
-        if (!can_decode_thumbnail_this_frame()) {
-            return;
+        if (!can_decode_thumbnail_this_frame()) return;
+        unsigned int i = subs_thumbnail_index;
+        if (subs_thumbnails[i]) {
+            vita2d_wait_rendering_done();
+            vita2d_free_texture(subs_thumbnails[i]);
         }
-        if (subs_thumbnail_index < ONLINE_VIDEO_CAPACITY) {
-            if (subs_thumbnails[subs_thumbnail_index]) {
-                vita2d_wait_rendering_done();
-                vita2d_free_texture(subs_thumbnails[subs_thumbnail_index]);
-                subs_thumbnails[subs_thumbnail_index] = NULL;
-            }
-            subs_thumbnails[subs_thumbnail_index] =
-                safe_load_jpeg_thumbnail(subs_thumbnail_buffer, subs_thumbnail_bytes);
-        }
-        ++subs_thumbnail_index;
-        if (subs_thumbnail_index >= subs_video_count) {
-            subs_worker_state = 0;
-            status_message = i18n_str(STR_STATUS_SUBS_READY);
-        } else {
-            subs_worker_state = 3;
-        }
+        subs_thumbnails[i] = safe_load_jpeg_thumbnail(subs_thumbnail_buffer, subs_thumbnail_bytes);
+        if (!subs_thumbnails[i]) subs_thumb_missing[i] = 1;
+        subs_worker_state = 0;
     } else if (subs_worker_state == 5) {
-        ++subs_thumbnail_index;
-        if (subs_thumbnail_index >= subs_video_count) {
-            subs_worker_state = 0;
-            status_message = i18n_str(STR_STATUS_SUBS_READY);
-        } else {
-            subs_worker_state = 3;
-        }
+        subs_thumb_missing[subs_thumbnail_index] = 1;
+        subs_worker_state = 0;
     }
+    if (subs_worker_state != 0 || active_view != 3 || search_results_active ||
+        channel_view_active || player_active || account_view) return;
+    if (subs_video_count == 0) {
+        if (youtube_has_subscriptions()) start_subs_request();
+        return;
+    }
+
+    int step = next_list_step(subs_videos, subs_thumbnails, subs_thumb_missing, subs_video_count,
+                              subs_more[0] && subs_video_count < SUBS_CAPACITY,
+                              &subs_thumbnail_index);
+    if (step) subs_worker_state = step;
 }
 
 static volatile unsigned int history_thumb_limit = ONLINE_VIDEO_CAPACITY;
@@ -1402,6 +1460,83 @@ static void start_shorts_prefetch(void)
     }
 }
 
+static int player_subscription_state(void)
+{
+    return youtube_is_channel_subscribed(player_channel_brief.channel_id,
+                                         player_channel_brief.name[0] ? player_channel_brief.name
+                                                                      : player_video_author);
+}
+
+static int channel_page_subscription_state(void)
+{
+    return youtube_is_channel_subscribed(channel_page.channel_id[0] ? channel_page.channel_id : channel_req_id,
+                                         channel_page.name[0] ? channel_page.name : channel_req_name);
+}
+
+/* Takes over the result of a press on a subscribe button. */
+static void show_subscription_change(int *flag, int result)
+{
+    if (result < 0) {
+        /* the video's details, and with them the channel, are not there yet */
+        status_message = i18n_str(STR_LOADING_WORD);
+        return;
+    }
+    *flag = result;
+    subs_feed_stale = 1;
+    s_phone_ui_dirty = 1;
+    status_message = i18n_str(result ? STR_CH_SUBSCRIBED : STR_CH_UNSUBSCRIBED);
+}
+
+static void toggle_player_subscription(void)
+{
+    show_subscription_change(&player_is_subscribed, youtube_toggle_channel_subscription(
+        player_channel_brief.channel_id,
+        player_channel_brief.name[0] ? player_channel_brief.name : player_video_author));
+}
+
+static void toggle_channel_page_subscription(void)
+{
+    show_subscription_change(&channel_is_subscribed, youtube_toggle_channel_subscription(
+        channel_page.channel_id[0] ? channel_page.channel_id : channel_req_id,
+        channel_page.name[0] ? channel_page.name : channel_req_name));
+}
+
+/* Follows changes that arrive from the account in the background. */
+static vita2d_texture *account_picture;
+
+static void update_account_picture(void)
+{
+    static unsigned char buffer[ACCOUNT_PICTURE_SIZE];
+    int bytes = account_take_picture(buffer);
+    if (bytes < 0) return;
+    if (account_picture) {
+        vita2d_wait_rendering_done();
+        vita2d_free_texture(account_picture);
+        account_picture = NULL;
+    }
+    if (bytes > 0) account_picture = safe_load_jpeg_thumbnail(buffer, bytes);
+}
+
+static void update_account_states(void)
+{
+    update_account_picture();
+    static unsigned int seen_version;
+    if (youtube_is_logged_in() && loaded_feed_view >= 0 && startup_worker_state == 0 && !player_active) {
+        account_refresh_once();
+    }
+    if (account_version() == seen_version) return;
+    seen_version = account_version();
+    player_is_subscribed = player_subscription_state();
+    channel_is_subscribed = channel_page_subscription_state();
+    player_like_state = youtube_get_video_rating(player_video_id);
+    s_phone_ui_dirty = 1;
+    int failed = account_take_failure();
+    if (failed) {
+        status_message = i18n_str(failed == ACCOUNT_FAILED_RATING ? STR_RATING_FAILED
+                                                                  : STR_SUBSCRIPTION_FAILED);
+    }
+}
+
 static YoutubeVideo meta_related[12];
 static unsigned int meta_related_count;
 static char meta_related_id[32];
@@ -1427,7 +1562,9 @@ static int shorts_meta_worker(SceSize args, void *arg)
     YoutubeChannelBrief brief;
     memset(&brief, 0, sizeof(brief));
     youtube_get_last_video_channel(&brief);
-    player_channel_brief = brief;
+    /* not if another video has been opened since: its subscribe button would
+     * act on this one's channel */
+    if (!shorts_meta_pending_id[0]) player_channel_brief = brief;
     meta_related_count = youtube_get_related(meta_related, 12);
     snprintf(meta_related_id, sizeof(meta_related_id), "%s", shorts_meta_video_id);
     if (ch_buf[0] != '\0') {
@@ -1571,8 +1708,10 @@ static void start_short_playback(unsigned int idx)
     player_video_views = v->views > 0 ? v->views : 37200;
     player_video_is_live = 0;
 
-    player_is_subscribed = youtube_is_channel_subscribed(player_video_author);
+    memset(&player_channel_brief, 0, sizeof(player_channel_brief));
+    player_is_subscribed = player_subscription_state();
     player_like_state = youtube_get_video_rating(player_video_id);
+    youtube_want_video_rating(player_video_id);
     player_show_channel_card = 0;
     player_channel_card_btn = 0;
     memset(&player_channel_brief, 0, sizeof(player_channel_brief));
@@ -2077,8 +2216,10 @@ static void open_player_for_video(const YoutubeVideo *video)
     player_video_views = video->views;
     player_video_is_live = (video->is_live || video->duration == 0);
 
-    player_is_subscribed = youtube_is_channel_subscribed(player_video_author);
+    memset(&player_channel_brief, 0, sizeof(player_channel_brief));
+    player_is_subscribed = player_subscription_state();
     player_like_state = youtube_get_video_rating(player_video_id);
+    youtube_want_video_rating(player_video_id);
 
     /* En los directos, solicitar 480p 30fps por defecto para máxima fluidez y evitar lag */
     if (player_video_is_live) {
@@ -2303,7 +2444,7 @@ static void update_player(void)
             if (shorts_meta_channel[0] != '\0') {
                 snprintf(player_video_author, sizeof(player_video_author), "%s", shorts_meta_channel);
                 snprintf(s_watch_current_video.channel, sizeof(s_watch_current_video.channel), "%s", shorts_meta_channel);
-                player_is_subscribed = youtube_is_channel_subscribed(player_video_author);
+                player_is_subscribed = player_subscription_state();
                 if (active_view == 1 && shorts_index < online_video_count &&
                     strcmp(online_videos[shorts_index].id, shorts_meta_video_id) == 0) {
                     snprintf(online_videos[shorts_index].channel,
@@ -2480,34 +2621,10 @@ static void update_list_loading(void)
     }
     if (search_worker_state != 0 || search_thread < 0) return;
 
-    int row = (int)(scroll_px / CARD_PITCH_Y);
-    int count = (int)search_video_count;
-    int waited = 0;
-    for (int i = 0; i < count; ++i) {
-        int item_row = i / CARD_COLUMNS;
-        if (search_thumbnails[i] && (item_row < row - 5 || item_row > row + 7)) {
-            if (!waited) vita2d_wait_rendering_done();
-            waited = 1;
-            vita2d_free_texture(search_thumbnails[i]);
-            search_thumbnails[i] = NULL;
-        }
-    }
-    /* the visible rows and the next ones first, then the ones above */
-    for (int pass = 0; pass < 2; ++pass) {
-        int from = (pass ? row - 3 : row) * CARD_COLUMNS;
-        int to = (pass ? row : row + 5) * CARD_COLUMNS;
-        for (int i = from < 0 ? 0 : from; i < to && i < count; ++i) {
-            if (search_thumbnails[i] || search_thumb_missing[i] || !search_videos[i].id[0]) continue;
-            search_thumbnail_index = (unsigned int)i;
-            search_worker_state = 3;
-            return;
-        }
-        if (pass == 0 && search_list_more[0] && count < SEARCH_LIST_CAPACITY &&
-            (row + 6) * CARD_COLUMNS >= count) {
-            search_worker_state = 9;
-            return;
-        }
-    }
+    int step = next_list_step(search_videos, search_thumbnails, search_thumb_missing, search_video_count,
+                              search_list_more[0] && search_video_count < SEARCH_LIST_CAPACITY,
+                              &search_thumbnail_index);
+    if (step) search_worker_state = step;
 }
 
 static void update_search_loading(void)
@@ -2827,8 +2944,7 @@ static void open_channel_view(const char *channel_id, const char *channel_name,
     if (channel_view_active && channel_worker_state != -1 &&
         ((channel_id && channel_id[0] && strcmp(channel_page.channel_id, channel_id) == 0) ||
          (channel_name && channel_name[0] && strcmp(channel_page.name, channel_name) == 0))) {
-        channel_is_subscribed = youtube_is_channel_subscribed(
-            channel_page.name[0] ? channel_page.name : channel_req_name);
+        channel_is_subscribed = channel_page_subscription_state();
         return;
     }
 
@@ -2849,7 +2965,7 @@ static void open_channel_view(const char *channel_id, const char *channel_name,
     if (subscribers && subscribers[0]) {
         snprintf(channel_page.subscribers, sizeof(channel_page.subscribers), "%s", subscribers);
     }
-    channel_is_subscribed = youtube_is_channel_subscribed(channel_req_name);
+    channel_is_subscribed = channel_page_subscription_state();
 
     channel_view_active = 1;
     channel_focus_sec = 0;
@@ -2924,8 +3040,7 @@ static void update_channel_loading(void)
 
     if (channel_worker_state == 2) {
         rebuild_channel_sections();
-        channel_is_subscribed = youtube_is_channel_subscribed(
-            channel_page.name[0] ? channel_page.name : channel_req_name);
+        channel_is_subscribed = channel_page_subscription_state();
         status_message = channel_page.name[0] ? channel_page.name : i18n_str(STR_CHANNEL_LOADED);
         channel_worker_state = 3;
     } else if (channel_worker_state == 4) {
@@ -3286,10 +3401,12 @@ static void draw_text_centered(float cx, float y, unsigned int color, float scal
     draw_text(x, y, color, scale, text);
 }
 
+/* Returns the width; with a fully transparent color it only measures. */
 static float draw_text_with_buttons(float x, float y, unsigned int color, float scale,
                                     const char *text)
 {
     if (!text) return 0.0f;
+    int draw = (color >> 24) != 0;
 
     /* Determinar si el color de texto es oscuro (ej. boton blanco) para invertir el tinte del icono */
     unsigned int r = color & 0xFF;
@@ -3305,7 +3422,7 @@ static float draw_text_with_buttons(float x, float y, unsigned int color, float 
     while (*p) {
         const char *br = strchr(p, '[');
         if (!br) {
-            text_draw(cur_x, y, color, scale, p);
+            if (draw) text_draw(cur_x, y, color, scale, p);
             cur_x += (float)text_width(scale, p);
             break;
         }
@@ -3315,7 +3432,7 @@ static float draw_text_with_buttons(float x, float y, unsigned int color, float 
             if (len >= sizeof(seg)) len = sizeof(seg) - 1;
             memcpy(seg, p, len);
             seg[len] = '\0';
-            text_draw(cur_x, y, color, scale, seg);
+            if (draw) text_draw(cur_x, y, color, scale, seg);
             cur_x += (float)text_width(scale, seg);
         }
 
@@ -3357,7 +3474,9 @@ static float draw_text_with_buttons(float x, float y, unsigned int color, float 
                 /* Centrar verticalmente el icono respecto a la altura de mayusculas de PGF */
                 float icon_y = y - (scale * 9.5f) - (draw_sz * 0.5f);
 
-                if (dark_text) {
+                if (!draw) {
+                    /* only measured */
+                } else if (dark_text) {
                     vita2d_draw_texture_tint_part_scale(
                         tex, cur_x, icon_y,
                         s_btn_icon_meta[icon_id].crop_x,
@@ -3376,14 +3495,14 @@ static float draw_text_with_buttons(float x, float y, unsigned int color, float 
                 }
                 cur_x += draw_w + 3.0f;
             } else if (fallback) {
-                text_draw(cur_x, y, color, scale, fallback);
+                if (draw) text_draw(cur_x, y, color, scale, fallback);
                 cur_x += (float)text_width(scale, fallback);
             }
             p = br + tok_len;
         } else {
             /* Corchete normal que no es un token de boton */
             char ch[2] = { '[', '\0' };
-            text_draw(cur_x, y, color, scale, ch);
+            if (draw) text_draw(cur_x, y, color, scale, ch);
             cur_x += (float)text_width(scale, ch);
             p = br + 1;
         }
@@ -4287,71 +4406,126 @@ static void draw_card(unsigned int row, unsigned int column)
     }
 }
 
+/* Picture of the signed-in account, or the first letter of its name. */
+static void draw_account_picture(float cx, float cy, float radius, unsigned int background)
+{
+    float w = account_picture ? (float)vita2d_texture_get_width(account_picture) : 0.0f;
+    float h = account_picture ? (float)vita2d_texture_get_height(account_picture) : 0.0f;
+    if (w > 0.0f && h > 0.0f) {
+        float size = radius * 2.0f;
+        vita2d_draw_texture_scale(account_picture, cx - radius, cy - radius, size / w, size / h);
+        draw_rounded_corner_mask(cx - radius, cy - radius, size, size, radius, background);
+        return;
+    }
+    char name[96], letter[5];
+    account_name(name, sizeof(name));
+    first_letter(name, "A", letter);
+    float scale = radius * 0.045f;
+    vita2d_draw_fill_circle(cx, cy, radius, RGBA8(220, 85, 20, 255));
+    draw_text(cx - (float)text_width(scale, letter) * 0.5f, cy + radius * 0.5f,
+              RGBA8(255, 255, 255, 255), scale, letter);
+}
+
+/* The account window: everything is centred in it. */
+#define ACCOUNT_X 140.0f
+#define ACCOUNT_Y 40.0f
+#define ACCOUNT_W 680.0f
+#define ACCOUNT_H 464.0f
+#define ACCOUNT_CX (ACCOUNT_X + ACCOUNT_W * 0.5f)
+
+static const PlayerRect account_sign_out_button = {ACCOUNT_CX - 292.0f, 408.0f, 280.0f, 60.0f};
+static const PlayerRect account_back_button = {ACCOUNT_CX + 12.0f, 408.0f, 280.0f, 60.0f};
+static const PlayerRect account_sign_in_button = {ACCOUNT_CX - 200.0f, 296.0f, 400.0f, 60.0f};
+
+static int in_account_button(const PlayerRect *r, int x, int y)
+{
+    return (float)x >= r->x && (float)x < r->x + r->w &&
+           (float)y >= r->y && (float)y < r->y + r->h;
+}
+
+/* A line in the middle of the window, made smaller if it is too long. */
+static void draw_account_line(float y, unsigned int color, float scale, const char *text)
+{
+    float width = draw_text_with_buttons(0.0f, 0.0f, 0, scale, text);
+    if (width > ACCOUNT_W - 40.0f) {
+        scale *= (ACCOUNT_W - 40.0f) / width;
+        width = draw_text_with_buttons(0.0f, 0.0f, 0, scale, text);
+    }
+    draw_text_with_buttons(ACCOUNT_CX - width * 0.5f, y, color, scale, text);
+}
+
+static void draw_account_button(const PlayerRect *r, unsigned int color, const char *text)
+{
+    const float scale = 0.72f;
+    float width = draw_text_with_buttons(0.0f, 0.0f, 0, scale, text);
+    draw_rounded_rectangle(r->x, r->y, r->w, r->h, 12.0f, color);
+    draw_text_with_buttons(r->x + (r->w - width) * 0.5f, r->y + r->h * 0.5f + 8.0f,
+                           RGBA8(255, 255, 255, 255), scale, text);
+}
+
 static void draw_account_view(void)
 {
+    const unsigned int panel = RGBA8(24, 24, 28, 255);
+    const unsigned int front = RGBA8(255, 255, 255, 255);
+    const unsigned int soft = RGBA8(190, 193, 205, 255);
+
     vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(15, 15, 15, 255));
+    draw_rounded_rectangle(ACCOUNT_X, ACCOUNT_Y, ACCOUNT_W, ACCOUNT_H, 16.0f, panel);
+    draw_rounded_outline(ACCOUNT_X, ACCOUNT_Y, ACCOUNT_W, ACCOUNT_H, 16.0f, 2.0f,
+                         RGBA8(55, 55, 65, 255));
 
-    draw_rounded_rectangle(140.0f, 54.0f, 680.0f, 436.0f, 16.0f, RGBA8(24, 24, 28, 255));
-    draw_rounded_outline(140.0f, 54.0f, 680.0f, 436.0f, 16.0f, 2.0f, RGBA8(55, 55, 65, 255));
-
-    /* Cabecera YouTube OAuth 2.0 */
-    draw_youtube_logo_icon(201.0f, 99.0f, 42.0f);
-    draw_text(236.0f, 108.0f, RGBA8(255, 255, 255, 255), 0.88f,
-              i18n_str(STR_OAUTH_TITLE));
+    /* logo and title together in the middle */
+    const char *title = i18n_str(STR_OAUTH_TITLE);
+    float left = ACCOUNT_CX - (54.0f + (float)text_width(0.88f, title)) * 0.5f;
+    draw_youtube_logo_icon(left + 21.0f, 82.0f, 42.0f);
+    draw_text(left + 54.0f, 91.0f, front, 0.88f, title);
+    vita2d_draw_rectangle(ACCOUNT_X + 24.0f, 118.0f, ACCOUNT_W - 48.0f, 1.0f,
+                          RGBA8(55, 55, 65, 255));
 
     if (youtube_is_logged_in()) {
-        draw_text(180.0f, 165.0f, RGBA8(120, 230, 145, 255), 0.74f,
-                  i18n_str(STR_OAUTH_ACTIVE));
-        draw_text(180.0f, 205.0f, RGBA8(190, 193, 205, 255), 0.62f,
-                  "ux0:data/vitatube/auth.json");
+        char name[96], fitted[96], back[48];
+        account_name(name, sizeof(name));
+        text_fit(1.10f, name, ACCOUNT_W - 60.0f, fitted, sizeof(fitted));
+        draw_account_picture(ACCOUNT_CX, 214.0f, 72.0f, panel);
+        draw_title_with_emojis(ACCOUNT_CX - (float)text_width(1.10f, fitted) * 0.5f, 332.0f,
+                               front, 1.10f, fitted);
+        draw_account_line(366.0f, RGBA8(120, 230, 145, 255), 0.70f, i18n_str(STR_OAUTH_ACTIVE));
 
-        draw_rounded_rectangle(180.0f, 320.0f, 260.0f, 52.0f, 10.0f, RGBA8(220, 35, 45, 255));
-        draw_text_with_buttons(210.0f, 354.0f, RGBA8(255, 255, 255, 255), 0.64f, i18n_str(STR_OAUTH_SIGNOUT));
-
-        char back_btn[48];
-        snprintf(back_btn, sizeof(back_btn), "[O] %s", i18n_str(STR_PLAYER_BACK));
-        draw_rounded_rectangle(460.0f, 320.0f, 240.0f, 52.0f, 10.0f, RGBA8(48, 50, 60, 255));
-        draw_text_with_buttons(515.0f, 354.0f, RGBA8(235, 238, 245, 255), 0.64f, back_btn);
+        snprintf(back, sizeof(back), "[O] %s", i18n_str(STR_PLAYER_BACK));
+        draw_account_button(&account_sign_out_button, RGBA8(200, 35, 45, 255),
+                            i18n_str(STR_OAUTH_SIGNOUT));
+        draw_account_button(&account_back_button, RGBA8(48, 50, 60, 255), back);
         return;
     }
 
     if (oauth_worker_state == 1) {
-        draw_text(180.0f, 190.0f, RGBA8(235, 238, 245, 255), 0.78f,
-                  i18n_str(STR_OAUTH_CONNECTING));
+        draw_account_line(290.0f, front, 0.78f, i18n_str(STR_OAUTH_CONNECTING));
     } else if (oauth_worker_state == 2 && oauth_device_code.user_code[0] != '\0') {
-        draw_text(180.0f, 155.0f, RGBA8(220, 223, 232, 255), 0.66f,
-                  i18n_str(STR_OAUTH_STEP1));
-        draw_text(200.0f, 192.0f, RGBA8(95, 185, 255, 255), 0.86f,
-                  oauth_device_code.verification_url[0]
-                      ? oauth_device_code.verification_url
-                      : "https://www.google.com/device");
+        draw_account_line(168.0f, soft, 0.68f, i18n_str(STR_OAUTH_STEP1));
+        draw_account_line(210.0f, RGBA8(95, 185, 255, 255), 0.95f,
+                          oauth_device_code.verification_url[0]
+                              ? oauth_device_code.verification_url
+                              : "https://www.google.com/device");
 
-        draw_text(180.0f, 240.0f, RGBA8(220, 223, 232, 255), 0.66f,
-                  i18n_str(STR_OAUTH_STEP2));
+        draw_account_line(268.0f, soft, 0.68f, i18n_str(STR_OAUTH_STEP2));
+        draw_rounded_rectangle(ACCOUNT_CX - 230.0f, 290.0f, 460.0f, 84.0f, 12.0f,
+                               RGBA8(38, 40, 50, 255));
+        draw_rounded_outline(ACCOUNT_CX - 230.0f, 290.0f, 460.0f, 84.0f, 12.0f, 2.0f, front);
+        draw_account_line(347.0f, front, 1.40f, oauth_device_code.user_code);
 
-        draw_rounded_rectangle(260.0f, 258.0f, 440.0f, 68.0f, 12.0f, RGBA8(38, 40, 50, 255));
-        draw_rounded_outline(260.0f, 258.0f, 440.0f, 68.0f, 12.0f, 2.0f, RGBA8(255, 255, 255, 255));
-        draw_text(355.0f, 305.0f, RGBA8(255, 255, 255, 255), 1.22f,
-                  oauth_device_code.user_code);
-
-        static const char *wait_dots[] = {
-            "...", "..", "."
-        };
-        unsigned int d = (anim_tick / 15) % 3;
-        draw_text(180.0f, 368.0f, RGBA8(180, 220, 190, 255), 0.60f, wait_dots[d]);
+        unsigned int lit = (anim_tick / 20) % 3;
+        for (unsigned int i = 0; i < 3; ++i) {
+            vita2d_draw_fill_circle(ACCOUNT_CX + ((float)i - 1.0f) * 20.0f, 410.0f, 5.0f,
+                                    i == lit ? RGBA8(120, 230, 145, 255) : RGBA8(70, 72, 84, 255));
+        }
     } else {
-        draw_text(180.0f, 165.0f, RGBA8(230, 232, 240, 255), 0.70f,
-                  i18n_str(STR_OAUTH_INTRO));
-        draw_text(180.0f, 200.0f, RGBA8(165, 168, 178, 255), 0.58f,
-                  "Google OAuth 2.0 Device Flow");
-
-        draw_rounded_rectangle(180.0f, 295.0f, 360.0f, 54.0f, 10.0f, RGBA8(220, 30, 45, 255));
-        draw_text_with_buttons(205.0f, 330.0f, RGBA8(255, 255, 255, 255), 0.66f,
-                               i18n_str(STR_OAUTH_GENERATE));
+        draw_account_line(208.0f, front, 0.78f, i18n_str(STR_OAUTH_INTRO));
+        draw_account_line(244.0f, soft, 0.60f, "Google OAuth 2.0 Device Flow");
+        draw_account_button(&account_sign_in_button, RGBA8(200, 35, 45, 255),
+                            i18n_str(STR_OAUTH_GENERATE));
     }
 
-    draw_text_with_buttons(180.0f, 455.0f, RGBA8(145, 148, 158, 255), 0.56f,
-                           i18n_str(STR_OAUTH_FOOTER));
+    draw_account_line(476.0f, RGBA8(145, 148, 158, 255), 0.58f, i18n_str(STR_OAUTH_FOOTER));
 }
 
 static void draw_history_icon(float cx, float cy, float r, unsigned int color)
@@ -4646,8 +4820,7 @@ static void invalidate_feeds(void)
     stop_startup_worker();
     innertube_reset_feed_cache();
     loaded_feed_view = -1;
-    subs_video_count = 0;
-    subs_worker_state = 0;
+    drop_subs_feed();
 }
 
 /* List shown on top of the settings screen to pick a region or language. */
@@ -4855,6 +5028,7 @@ static void switch_to_sidebar_view(unsigned int new_view)
         }
     } else if (new_view == 3) {
         if (youtube_has_subscriptions()) {
+            if (subs_feed_stale && subs_worker_state != 1) drop_subs_feed();
             if (subs_video_count == 0 && subs_worker_state != 1) {
                 status_message = i18n_str(STR_SUBS_LOADING);
                 start_subs_request();
@@ -4902,8 +5076,7 @@ void home_init(void)
         : "Inicia sesion con Google";
     online_video_count = 0;
     search_video_count = 0;
-    subs_video_count = 0;
-    subs_worker_state = 0;
+    drop_subs_feed();
     loaded_feed_view = -1;
     shorts_index = 0;
     shorts_playing_index = -1;
@@ -5189,7 +5362,6 @@ static void update_grid_scroll(const SceTouchData *touch_back)
 #define PCTL_ROW_H 74.0f
 #define PCTL_GAP 12.0f
 
-typedef struct { float x, y, w, h; } PlayerRect;
 
 /* Places the control buttons, wrapping into as many rows as needed, and
  * returns the y of the seek bar above them. */
@@ -5369,9 +5541,7 @@ static void player_activate(int button)
             player_show_channel_card = 0;
             break;
         case PLAYER_BTN_SUBS:
-            player_is_subscribed = youtube_toggle_channel_subscription(player_video_author);
-            subs_video_count = 0;
-            subs_worker_state = 0;
+            toggle_player_subscription();
             break;
         case PLAYER_BTN_PREV: {
             uint64_t cur_sec = video_player_get_current_time() / 1000;
@@ -5713,6 +5883,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
     update_startup_loading();
     update_search_loading();
     update_subs_loading();
+    update_account_states();
     update_history_loading();
     update_channel_loading();
     update_player();
@@ -6169,8 +6340,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             status_message = i18n_str(STR_LINKED_OK);
             clear_thumbnails(online_thumbnails);
             online_video_count = 0;
-            subs_video_count = 0;
-            subs_worker_state = 0;
+            drop_subs_feed();
             start_startup_request();
             if (active_view == 3) {
                 start_subs_request();
@@ -6190,8 +6360,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             audio_play_select();
             if (youtube_is_logged_in()) {
                 youtube_logout();
-                subs_video_count = 0;
-                subs_worker_state = 0;
+                drop_subs_feed();
                 status_message = i18n_str(STR_SIGNED_OUT);
             } else if (oauth_worker_state != 1 && oauth_worker_state != 2) {
                 start_oauth_flow();
@@ -6203,14 +6372,13 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             int tx = touch->report[0].x / 2;
             int ty = touch->report[0].y / 2;
             if (youtube_is_logged_in()) {
-                if (ty >= 316 && ty <= 376 && tx >= 176 && tx <= 444) {
+                if (in_account_button(&account_sign_out_button, tx, ty)) {
                     audio_play_select();
                     youtube_logout();
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
+                    drop_subs_feed();
                     status_message = i18n_str(STR_SIGNED_OUT);
                     touch_wait_release = 1;
-                } else if (ty >= 316 && ty <= 376 && tx >= 456 && tx <= 704) {
+                } else if (in_account_button(&account_back_button, tx, ty)) {
                     stop_oauth_worker();
                     oauth_worker_state = 0;
                     account_view = 0;
@@ -6218,7 +6386,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     touch_wait_release = 1;
                 }
             } else if (oauth_worker_state != 1 && oauth_worker_state != 2 &&
-                       ty >= 290 && ty <= 354 && tx >= 176 && tx <= 524) {
+                       in_account_button(&account_sign_in_button, tx, ty)) {
                 audio_play_select();
                 start_oauth_flow();
                 touch_wait_release = 1;
@@ -6558,11 +6726,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             if (pressed & SCE_CTRL_CROSS) {
                 audio_play_select();
                 if (player_channel_card_btn == 0) {
-                    const char *ch_nm = player_channel_brief.name[0]
-                        ? player_channel_brief.name : player_video_author;
-                    player_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
+                    toggle_player_subscription();
                 } else {
                     YoutubeChannelBrief go_brief = player_channel_brief;
                     char go_name[96];
@@ -6590,11 +6754,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                 } else if (tx >= 624 && tx <= 920 && ty >= 262 && ty <= 314) {
                     player_channel_card_btn = 0;
                     audio_play_select();
-                    const char *ch_nm = player_channel_brief.name[0]
-                        ? player_channel_brief.name : player_video_author;
-                    player_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
+                    toggle_player_subscription();
                     touch_wait_release = 1;
                 } else if (tx >= 624 && tx <= 920 && ty >= 320 && ty <= 372) {
                     player_channel_card_btn = 1;
@@ -6885,11 +7045,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                             status_message = i18n_str(STR_NO_VIDEOS);
                         }
                     } else {
-                        const char *ch_nm = channel_page.name[0] ? channel_page.name : channel_req_name;
-                        channel_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                        subs_video_count = 0;
-                        subs_worker_state = 0;
-                        status_message = channel_is_subscribed ? i18n_str(STR_CH_SUBSCRIBED) : i18n_str(STR_CH_UNSUBSCRIBED);
+                        toggle_channel_page_subscription();
                     }
                 } else if (cur->type == CH_SEC_LIVE) {
                     unsigned int idx = cur->start_idx + channel_focus_col;
@@ -6942,10 +7098,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         channel_focus_sec = 0;
                         channel_focus_col = 1;
                         audio_play_select();
-                        const char *ch_nm = channel_page.name[0] ? channel_page.name : channel_req_name;
-                        channel_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                        subs_video_count = 0;
-                        subs_worker_state = 0;
+                        toggle_channel_page_subscription();
                         touch_wait_release = 1;
                     } else if (page_y >= 232 && page_y <= 304 && tx >= 40 && tx <= 495 &&
                                channel_page.description[0] != '\0') {
@@ -6997,11 +7150,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             if (pressed & SCE_CTRL_CROSS) {
                 audio_play_select();
                 if (player_channel_card_btn == 0) {
-                    const char *ch_nm = player_channel_brief.name[0]
-                        ? player_channel_brief.name : player_video_author;
-                    player_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
+                    toggle_player_subscription();
                 } else {
                     YoutubeChannelBrief go_brief = player_channel_brief;
                     char go_name[96];
@@ -7030,11 +7179,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                 } else if (tx >= 624 && tx <= 920 && ty >= 262 && ty <= 314) {
                     player_channel_card_btn = 0;
                     audio_play_select();
-                    const char *ch_nm = player_channel_brief.name[0]
-                        ? player_channel_brief.name : player_video_author;
-                    player_is_subscribed = youtube_toggle_channel_subscription(ch_nm);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
+                    toggle_player_subscription();
                     touch_wait_release = 1;
                 } else if (tx >= 624 && tx <= 920 && ty >= 320 && ty <= 372) {
                     player_channel_card_btn = 1;
@@ -7214,11 +7359,8 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         }
         if (pressed & SCE_CTRL_RTRIGGER) {
             audio_play_select();
-            player_is_subscribed = youtube_toggle_channel_subscription(player_video_author);
-            subs_video_count = 0;
-            subs_worker_state = 0;
+            toggle_player_subscription();
             s_phone_ui_dirty = 1;
-            status_message = player_is_subscribed ? i18n_str(STR_CH_SUBSCRIBED) : i18n_str(STR_CH_UNSUBSCRIBED);
             return;
         }
 
@@ -7239,10 +7381,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     video_player_toggle_pause();
                     break;
                 case SHORTS_BTN_SUBSCRIBE:
-                    player_is_subscribed = youtube_toggle_channel_subscription(player_video_author);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
-                    status_message = player_is_subscribed ? i18n_str(STR_CH_SUBSCRIBED) : i18n_str(STR_CH_UNSUBSCRIBED);
+                    toggle_player_subscription();
                     break;
                 case SHORTS_BTN_LIKE:
                     player_like_state = (player_like_state == 1) ? 0 : 1;
@@ -7359,9 +7498,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                         /* Boton Suscribirse blanco abajo */
                         audio_play_select();
                         shorts_focus_btn = SHORTS_BTN_SUBSCRIBE;
-                        player_is_subscribed = youtube_toggle_channel_subscription(player_video_author);
-                        subs_video_count = 0;
-                        subs_worker_state = 0;
+                        toggle_player_subscription();
                         s_phone_ui_dirty = 1;
                         shorts_swipe_handled = 1;
                     } else if (py >= 890 && px <= 140) {
@@ -7435,10 +7572,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     /* Boton Suscribirse (abajo a la izquierda) */
                     audio_play_select();
                     shorts_focus_btn = SHORTS_BTN_SUBSCRIBE;
-                    player_is_subscribed = youtube_toggle_channel_subscription(player_video_author);
-                    subs_video_count = 0;
-                    subs_worker_state = 0;
-                    status_message = player_is_subscribed ? i18n_str(STR_CH_SUBSCRIBED) : i18n_str(STR_CH_UNSUBSCRIBED);
+                    toggle_player_subscription();
                     shorts_swipe_handled = 1;
                 } else if (tx >= 624 && tx <= 690 && ty >= 195 && ty <= 260) {
                     /* Boton Like */
@@ -9943,10 +10077,7 @@ static float compute_short_progress(const YoutubeVideo *v)
 /* Account button in the top left corner. */
 static void draw_header_avatar(void)
 {
-    const char *letter = youtube_is_logged_in() && youtube_username()[0] ? "U" : "A";
-    vita2d_draw_fill_circle(28.0f, 26.0f, 20.0f, RGBA8(220, 85, 20, 255));
-    draw_text(28.0f - (float)text_width(0.9f, letter) * 0.5f, 36.0f,
-              RGBA8(255, 255, 255, 255), 0.9f, letter);
+    draw_account_picture(28.0f, 26.0f, 20.0f, RGBA8(15, 15, 15, 255));
 }
 
 static void draw_shorts_view(void)

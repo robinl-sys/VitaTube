@@ -107,11 +107,12 @@ int youtube_more_home(YoutubeVideo *videos, unsigned int capacity);
 int youtube_shorts(YoutubeVideo *videos, unsigned int capacity);
 int youtube_more_shorts(YoutubeVideo *videos, unsigned int capacity);
 int youtube_trending(YoutubeVideo *videos, unsigned int capacity);
-int youtube_subscriptions(YoutubeVideo *videos, unsigned int capacity);
 /* The account's channels and playlists, and the videos of a playlist. Each call
  * adds to the list and returns how many entries were added, or -1. `more` holds
  * where to continue: empty for the first call, and empty again at the end. */
 #define YOUTUBE_MORE_SIZE 2048
+int youtube_subscriptions(YoutubeVideo *items, unsigned int count, unsigned int capacity,
+                          char more[YOUTUBE_MORE_SIZE]);
 int youtube_subscribed_channels(YoutubeVideo *items, unsigned int capacity);
 int youtube_playlists(YoutubeVideo *items, unsigned int count, unsigned int capacity,
                       char more[YOUTUBE_MORE_SIZE]);
@@ -122,10 +123,17 @@ int youtube_search_videos(const char *query, YoutubeVideo *videos, unsigned int 
 int youtube_search_shorts(const char *query, YoutubeVideo *videos, unsigned int capacity);
 
 /* Interacciones de canal, likes y comentarios (InnerTube + persistencia local) */
-int youtube_is_channel_subscribed(const char *channel);
-int youtube_toggle_channel_subscription(const char *channel);
+/* Subscriptions of the account, or of this console when not signed in. */
+int youtube_is_channel_subscribed(const char *channel_id, const char *channel);
+/* Returns whether it is subscribed to now, or -1 if the channel's ID, which the
+ * account needs, is not known yet. */
+int youtube_toggle_channel_subscription(const char *channel_id, const char *channel);
 int youtube_has_subscriptions(void);
+/* 1 liked, -1 disliked, 0 neither: of the account if signed in, else kept until
+ * the app is closed. */
 int youtube_get_video_rating(const char *video_id);
+/* Has the account's rating of this video fetched. */
+void youtube_want_video_rating(const char *video_id);
 void youtube_set_video_rating(const char *video_id, int rating);
 int youtube_get_comments(const char *video_id,
                          char *out_channel, unsigned int channel_sz,

@@ -78,6 +78,27 @@ InnerTubeStatus innertube_subscribed_channels(AuthSession *session,
                                               const char *hl, const char *gl,
                                               YoutubeVideo *out_items, unsigned int capacity,
                                               unsigned int *count);
+/* The videos of the subscriptions feed. The first part also brings the list of
+ * subscribed channels; it goes to `channels` unless that is NULL. */
+InnerTubeStatus innertube_subscription_videos(AuthSession *session,
+                                              const char *hl, const char *gl,
+                                              YoutubeVideo *out_items, unsigned int capacity,
+                                              unsigned int *count, char *more, size_t more_size,
+                                              YoutubeVideo *channels, unsigned int channel_capacity,
+                                              unsigned int *channel_count);
+/* Subscribes the account to a channel, or ends the subscription. */
+InnerTubeStatus innertube_set_subscription(AuthSession *session, const char *channel_id,
+                                           int subscribe, const char *hl, const char *gl);
+/* Likes (1) or dislikes (-1) a video, or takes that back (0). */
+InnerTubeStatus innertube_rate_video(AuthSession *session, const char *video_id, int rating,
+                                     const char *hl, const char *gl);
+/* The account's rating of a video, as above. */
+InnerTubeStatus innertube_video_rating(AuthSession *session, const char *video_id,
+                                       const char *hl, const char *gl, int *rating);
+/* Name and picture of the signed-in account. */
+InnerTubeStatus innertube_account_profile(AuthSession *session, const char *hl, const char *gl,
+                                          char *name, size_t name_size,
+                                          char *picture_url, size_t url_size);
 InnerTubeStatus innertube_playlists(AuthSession *session,
                                     const char *hl, const char *gl,
                                     YoutubeVideo *out_items, unsigned int capacity,

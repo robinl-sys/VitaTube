@@ -30,6 +30,7 @@ add_executable(${PROJECT_NAME}
     src/network/tls.c
     src/network/cJSON.c
     src/youtube/youtube.c
+    src/youtube/account.c
     src/youtube/history.c
     src/player/video_player.c
 )

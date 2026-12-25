@@ -1,4 +1,5 @@
 #include "youtube.h"
+#include "account.h"
 #include "../innertube/innertube.h"
 #include "log.h"
 #include "i18n.h"
@@ -61,7 +62,7 @@ static void save_local_subscriptions(void)
     fclose(f);
 }
 
-int youtube_is_channel_subscribed(const char *channel)
+static int is_local_subscription(const char *channel)
 {
     if (!channel || !channel[0]) return 0;
     for (unsigned int i = 0; i < s_sub_count; i++) {
@@ -72,7 +73,7 @@ int youtube_is_channel_subscribed(const char *channel)
     return 0;
 }
 
-int youtube_toggle_channel_subscription(const char *channel)
+static int toggle_local_subscription(const char *channel)
 {
     if (!channel || !channel[0]) return 0;
     for (unsigned int i = 0; i < s_sub_count; i++) {
@@ -103,6 +104,28 @@ int youtube_toggle_channel_subscription(const char *channel)
     return 1;
 }
 
+int youtube_is_channel_subscribed(const char *channel_id, const char *channel)
+{
+    if (!s_oauth_session.logged_in) return is_local_subscription(channel);
+    return account_subs_contains(channel_id, channel);
+}
+
+int youtube_toggle_channel_subscription(const char *channel_id, const char *channel)
+{
+    if (!s_oauth_session.logged_in) return toggle_local_subscription(channel);
+
+    char known_id[25];
+    if (!channel_id || !channel_id[0]) {
+        account_subs_find_id(channel, known_id);
+        channel_id = known_id;
+    }
+    int subscribe = !account_subs_contains(channel_id, NULL);
+    if (!account_subs_change(channel_id, channel, subscribe)) return -1;
+    /* the account takes over from an entry made before signing in */
+    if (is_local_subscription(channel)) toggle_local_subscription(channel);
+    return subscribe;
+}
+
 int youtube_has_subscriptions(void)
 {
     return (s_sub_count > 0) || youtube_is_logged_in();
@@ -111,6 +134,7 @@ int youtube_has_subscriptions(void)
 int youtube_get_video_rating(const char *video_id)
 {
     if (!video_id || !video_id[0]) return 0;
+    if (s_oauth_session.logged_in) return account_rating(video_id);
     for (unsigned int i = 0; i < s_rating_count; i++) {
         if (strcmp(s_ratings[i].video_id, video_id) == 0) {
             return s_ratings[i].rating;
@@ -119,9 +143,18 @@ int youtube_get_video_rating(const char *video_id)
     return 0;
 }
 
+void youtube_want_video_rating(const char *video_id)
+{
+    if (video_id && s_oauth_session.logged_in) account_want_rating(video_id);
+}
+
 void youtube_set_video_rating(const char *video_id, int rating)
 {
     if (!video_id || !video_id[0]) return;
+    if (s_oauth_session.logged_in) {
+        account_rate(video_id, rating);
+        return;
+    }
     for (unsigned int i = 0; i < s_rating_count; i++) {
         if (strcmp(s_ratings[i].video_id, video_id) == 0) {
             s_ratings[i].rating = rating;
@@ -476,6 +509,8 @@ int youtube_init(void)
     }
 
     load_local_subscriptions();
+    account_init();
+    if (!s_oauth_session.logged_in) account_forget();
 
     /* detected even with a manual region, so "Auto" can be chosen later */
     detect_region();
@@ -487,6 +522,7 @@ int youtube_init(void)
 
 void youtube_shutdown(void)
 {
+    account_shutdown();
 }
 
 AuthSession *youtube_auth_session(void)
@@ -505,6 +541,7 @@ int youtube_oauth_poll(const AuthDeviceCode *code, volatile int *cancel_flag)
     if (st == AUTH_OK && s_oauth_session.logged_in) {
         snprintf(auth_username, sizeof(auth_username), "Google OAuth");
         innertube_reset_shorts_feed();
+        account_forget();
         return 0;
     }
     return (int)st;
@@ -519,6 +556,7 @@ void youtube_logout(void)
 {
     auth_clear_session(&s_oauth_session);
     innertube_reset_shorts_feed();
+    account_forget();
     auth_username[0] = 0;
 }
 
@@ -866,8 +904,10 @@ int youtube_subscribed_channels(YoutubeVideo *items, unsigned int capacity)
     unsigned int count = 0;
     InnerTubeStatus st = IT_OK;
     if (s_oauth_session.logged_in) {
+        unsigned int time = account_subs_request_time();
         st = innertube_subscribed_channels(&s_oauth_session, i18n_get_hl(), region_code,
                                            items, capacity, &count);
+        if (st == IT_OK && count < capacity) account_subs_update(items, count, time);
     }
     /* and those subscribed to on this console only */
     for (unsigned int i = 0; i < s_sub_count && count < capacity; ++i) {
@@ -917,26 +957,29 @@ int youtube_playlist_videos(const char *playlist_id, YoutubeVideo *items,
     return st == IT_OK ? (int)(total - count) : -1;
 }
 
-int youtube_subscriptions(YoutubeVideo *videos, unsigned int capacity)
-{
-    if (!videos || capacity == 0) return -1;
-    unsigned int total_count = 0;
+/* Channels that fit next to the feed, for the state of the buttons. */
+#define FEED_CHANNELS 1500
 
-    /* 1. Si el usuario inicio sesion con OAuth 2.0, consultar FEsubscriptions en InnerTube */
+int youtube_subscriptions(YoutubeVideo *videos, unsigned int count, unsigned int capacity,
+                          char more[YOUTUBE_MORE_SIZE])
+{
+    if (!videos || count >= capacity) return -1;
+    unsigned int total_count = count;
+
     if (s_oauth_session.logged_in) {
-        InnerTubeStatus st = innertube_browse(&s_oauth_session, IT_CLIENT_TV,
-                                              INNERTUBE_BROWSE_SUBSCRIPTIONS,
-                                              i18n_get_hl(), region_code,
-                                              videos, capacity, &total_count);
-        if (st != IT_OK || total_count == 0) {
-            st = innertube_browse(&s_oauth_session, IT_CLIENT_WEB,
-                                  INNERTUBE_BROWSE_SUBSCRIPTIONS,
-                                  i18n_get_hl(), region_code,
-                                  videos, capacity, &total_count);
-        }
+        int first = more[0] == '\0';
+        unsigned int channel_count = 0, time = account_subs_request_time();
+        YoutubeVideo *channels = first ? malloc(FEED_CHANNELS * sizeof(*channels)) : NULL;
+        InnerTubeStatus st = innertube_subscription_videos(&s_oauth_session, i18n_get_hl(), region_code,
+                                                           videos, capacity, &total_count,
+                                                           more, YOUTUBE_MORE_SIZE,
+                                                           channels, FEED_CHANNELS, &channel_count);
+        if (st == IT_OK && channels) account_subs_update(channels, channel_count, time);
+        free(channels);
+        return st == IT_OK ? (int)(total_count - count) : -1;
     }
 
-    /* 2. Agregar los videos mas recientes de los canales suscritos en la consola (subscriptions.txt) */
+    /* Not signed in: the latest videos of the channels kept on this console */
     for (unsigned int c = 0; c < s_sub_count && total_count < capacity; c++) {
         YoutubeVideo ch_vids[12];
         unsigned int ch_cnt = 0;
