@@ -1,4 +1,6 @@
 #include <vita2d.h>
+#include <psp2/rtc.h>
+#include <psp2/power.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/threadmgr.h>
@@ -179,7 +181,33 @@ static float scroll_px;    /* current position in the grid page */
 static float scroll_vel;   /* pixels per frame, for the fling after a drag */
 static unsigned int selected_sidebar;
 static unsigned int active_view;
+/* Settings: groups on the left, the entries of the selected one on the right. */
+enum { SETTINGS_PLAYBACK, SETTINGS_REGION, SETTINGS_ACCOUNT, SETTINGS_CONTROLS, SETTINGS_GROUPS };
+typedef enum {
+    SETTING_QUALITY, SETTING_AUTOPLAY,
+    SETTING_LANGUAGE, SETTING_REGION, SETTING_CLOCK,
+    SETTING_LEFT_HANDED, SETTING_REAR_TOUCH
+} Setting;
+static const struct {
+    I18nStrId title;
+    unsigned int count;
+    Setting settings[6];
+} settings_groups[SETTINGS_GROUPS] = {
+    { STR_SET_CAT_PLAYBACK, 2, { SETTING_QUALITY, SETTING_AUTOPLAY } },
+    { STR_SET_CAT_REGION, 3, { SETTING_LANGUAGE, SETTING_REGION, SETTING_CLOCK } },
+    { STR_SET_CAT_ACCOUNT, 0, { 0 } },      /* opens the account window */
+    { STR_SET_CAT_CONTROLS, 2, { SETTING_LEFT_HANDED, SETTING_REAR_TOUCH } },
+};
+static unsigned int settings_group = 0;
 static unsigned int selected_setting = 0;
+static int settings_in_group = 0;       /* the right side has the focus */
+#define SETTINGS_TOP 100.0f
+#define SETTINGS_ROW_H 48.0f
+#define SETTINGS_PITCH 56.0f
+#define SETTINGS_LEFT_X 76.0f
+#define SETTINGS_LEFT_W 250.0f
+#define SETTINGS_RIGHT_X 350.0f
+#define SETTINGS_RIGHT_W 584.0f
 static unsigned int player_active;
 static volatile int player_state;
 static int player_thread = -1;
@@ -4953,6 +4981,7 @@ static void switch_to_sidebar_view(unsigned int new_view)
     }
 
     active_view = new_view;
+    settings_in_group = 0;
     home_more_auto_scroll_pending = 0;
     cancel_search_worker();
     search_results_active = 0;
@@ -5946,6 +5975,99 @@ static void update_list_popup(unsigned int pressed, const SceTouchData *touch)
             unsigned int option = (unsigned int)((y - LIST_Y + list_scroll) / LIST_ROW_H);
             if (option < count) choose_list_option(option);
         }
+    }
+}
+
+static void open_account_from_settings(void)
+{
+    account_view = 1;
+    touch_wait_release = 1;
+    status_message = i18n_str(STR_SET_CAT_ACCOUNT);
+}
+
+static void change_setting(Setting setting)
+{
+    switch (setting) {
+    case SETTING_LANGUAGE:
+        open_list_popup(LIST_LANGUAGE);
+        return;
+    case SETTING_REGION:
+        open_list_popup(LIST_REGION);
+        return;
+    case SETTING_QUALITY:
+        youtube_cycle_quality();
+        status_message = i18n_str(STR_STATUS_QUALITY_UPD);
+        break;
+    case SETTING_AUTOPLAY:
+        youtube_toggle_autoplay();
+        status_message = i18n_str(youtube_autoplay() ? STR_STATUS_AUTOPLAY_ON : STR_STATUS_AUTOPLAY_OFF);
+        break;
+    case SETTING_CLOCK:
+        youtube_toggle_clock();
+        break;
+    case SETTING_LEFT_HANDED:
+        youtube_toggle_left_handed();
+        break;
+    case SETTING_REAR_TOUCH:
+        youtube_toggle_rear_touch();
+        break;
+    }
+    youtube_save_config();
+    audio_play_select();
+}
+
+static void settings_confirm(void)
+{
+    if (settings_group == SETTINGS_ACCOUNT) {
+        audio_play_select();
+        open_account_from_settings();
+    } else if (!settings_in_group) {
+        settings_in_group = 1;
+        selected_setting = 0;
+        audio_play_select();
+    } else {
+        change_setting(settings_groups[settings_group].settings[selected_setting]);
+    }
+}
+
+/* Returns the buttons that are still to be handled. */
+static unsigned int settings_buttons(unsigned int pressed)
+{
+    unsigned int count = settings_in_group ? settings_groups[settings_group].count : SETTINGS_GROUPS;
+    unsigned int *selected = settings_in_group ? &selected_setting : &settings_group;
+    if (pressed & SCE_CTRL_UP) {
+        *selected = (*selected + count - 1) % count;
+    } else if (pressed & SCE_CTRL_DOWN) {
+        *selected = (*selected + 1) % count;
+    } else if (pressed & SCE_CTRL_LEFT) {
+        if (settings_in_group) settings_in_group = 0;
+        else sidebar_active = 1;
+    } else if ((pressed & SCE_CTRL_RIGHT) && !settings_in_group &&
+               settings_groups[settings_group].count) {
+        settings_in_group = 1;
+        selected_setting = 0;
+    } else {
+        return pressed;
+    }
+    audio_play_nav();
+    return pressed;
+}
+
+static void settings_tap(int x, int y)
+{
+    int row = y >= (int)SETTINGS_TOP ? (y - (int)SETTINGS_TOP) / (int)SETTINGS_PITCH : -1;
+    if (row < 0) return;
+    if (x < (int)((SETTINGS_LEFT_X + SETTINGS_LEFT_W + SETTINGS_RIGHT_X) * 0.5f)) {
+        if (row >= SETTINGS_GROUPS) return;
+        settings_group = (unsigned int)row;
+        settings_in_group = 0;
+        selected_setting = 0;
+        if (settings_group == SETTINGS_ACCOUNT) settings_confirm();
+        else audio_play_nav();
+    } else if ((unsigned int)row < settings_groups[settings_group].count) {
+        settings_in_group = 1;
+        selected_setting = (unsigned int)row;
+        change_setting(settings_groups[settings_group].settings[row]);
     }
 }
 
@@ -7809,16 +7931,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         }
     } else {
         if (active_view == 5) {
-            if (pressed & SCE_CTRL_UP) {
-                selected_setting = selected_setting == 0 ? 7 : selected_setting - 1;
-                audio_play_nav();
-            } else if (pressed & SCE_CTRL_DOWN) {
-                selected_setting = (selected_setting + 1) % 8;
-                audio_play_nav();
-            } else if (pressed & SCE_CTRL_LEFT) {
-                sidebar_active = 1;
-                audio_play_nav();
-            }
+            pressed = settings_buttons(pressed);
         } else {
             unsigned int row_cols = shelf_focused()
                 ? (home_shorts_count < HOME_SHORTS_SHELF_COLS ? home_shorts_count : HOME_SHORTS_SHELF_COLS)
@@ -7893,36 +8006,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
 
     if ((pressed & SCE_CTRL_CROSS) && !sidebar_active) {
         if (active_view == 5) {
-            if (selected_setting == 0) {
-                youtube_cycle_quality();
-                youtube_save_config();
-                audio_play_select();
-                status_message = i18n_str(STR_STATUS_QUALITY_UPD);
-            } else if (selected_setting == 1) {
-                youtube_toggle_autoplay();
-                youtube_save_config();
-                audio_play_select();
-                status_message = youtube_autoplay() ? i18n_str(STR_STATUS_AUTOPLAY_ON) : i18n_str(STR_STATUS_AUTOPLAY_OFF);
-            } else if (selected_setting == 2) {
-                open_list_popup(LIST_LANGUAGE);
-            } else if (selected_setting == 3) {
-                open_list_popup(LIST_REGION);
-            } else if (selected_setting == 4) {
-                youtube_toggle_rear_touch();
-                youtube_save_config();
-                audio_play_select();
-            } else if (selected_setting == 5) {
-                youtube_toggle_left_handed();
-                youtube_save_config();
-                audio_play_select();
-            } else if (selected_setting == 6) {
-                audio_play_nav();
-                status_message = i18n_str(STR_STATUS_DARK_ONLY);
-            } else if (selected_setting == 7) {
-                account_view = 1;
-                audio_play_select();
-                status_message = i18n_str(STR_SET_ACCOUNT);
-            }
+            settings_confirm();
         } else if (has_home_shorts_shelf() && selected_row == 1) {
             open_home_short_at(selected_column);
         } else if (active_view == 4 && !search_results_active) {
@@ -7989,6 +8073,8 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             /* a search from the channels leads to a page not loaded yet */
             if (active_view == 3) switch_to_sidebar_view(3);
             status_message = i18n_str(STR_SEARCH_CLOSED);
+        } else if (!sidebar_active && active_view == 5 && settings_in_group) {
+            settings_in_group = 0;
         } else if (!sidebar_active && search_results_active && leave_playlist()) {
             /* the playlists are shown again */
         } else if (!sidebar_active) {
@@ -8036,40 +8122,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             } else if (x >= 74 && y >= 82 && y < 516) {
                 sidebar_active = 0;
                 if (active_view == 5) {
-                    int row = y >= 100 ? (y - 100) / 48 : -1;
-                    if (row >= 0 && row < 8) {
-                        selected_setting = (unsigned int)row;
-                        if (row == 0) {
-                            youtube_cycle_quality();
-                            youtube_save_config();
-                            audio_play_select();
-                            status_message = i18n_str(STR_STATUS_QUALITY_UPD);
-                        } else if (row == 1) {
-                            youtube_toggle_autoplay();
-                            youtube_save_config();
-                            audio_play_select();
-                            status_message = youtube_autoplay() ? i18n_str(STR_STATUS_AUTOPLAY_ON) : i18n_str(STR_STATUS_AUTOPLAY_OFF);
-                        } else if (row == 2) {
-                            open_list_popup(LIST_LANGUAGE);
-                        } else if (row == 3) {
-                            open_list_popup(LIST_REGION);
-                        } else if (row == 4) {
-                            youtube_toggle_rear_touch();
-                            youtube_save_config();
-                            audio_play_select();
-                        } else if (row == 5) {
-                            youtube_toggle_left_handed();
-                            youtube_save_config();
-                            audio_play_select();
-                        } else if (row == 6) {
-                            audio_play_nav();
-                            status_message = i18n_str(STR_STATUS_DARK_ONLY);
-                        } else {
-                            account_view = 1;
-                            touch_wait_release = 1;
-                            audio_play_select();
-                        }
-                    }
+                    settings_tap(x, y);
                 } else if (shelf_exists() && y >= (int)shelf_top() &&
                            y < (int)(shelf_top() + SHELF_BLOCK_H)) {
                     unsigned int max_cols = home_shorts_count < HOME_SHORTS_SHELF_COLS
@@ -9560,104 +9613,6 @@ static void draw_player_screen(void)
 #define PHONE_TEX_W 272
 #define PHONE_TEX_H 480
 
-static const unsigned char s_font5x7[95][5] = {
-    {0x00,0x00,0x00,0x00,0x00}, /* ' ' */
-    {0x00,0x00,0x5F,0x00,0x00}, /* '!' */
-    {0x00,0x07,0x00,0x07,0x00}, /* '"' */
-    {0x14,0x7F,0x14,0x7F,0x14}, /* '#' */
-    {0x24,0x2A,0x7F,0x2A,0x12}, /* '$' */
-    {0x23,0x13,0x08,0x64,0x62}, /* '%' */
-    {0x36,0x49,0x55,0x22,0x50}, /* '&' */
-    {0x00,0x05,0x03,0x00,0x00}, /* '\'' */
-    {0x00,0x1C,0x22,0x41,0x00}, /* '(' */
-    {0x00,0x41,0x22,0x1C,0x00}, /* ')' */
-    {0x14,0x08,0x3E,0x08,0x14}, /* '*' */
-    {0x08,0x08,0x3E,0x08,0x08}, /* '+' */
-    {0x00,0x50,0x30,0x00,0x00}, /* ',' */
-    {0x08,0x08,0x08,0x08,0x08}, /* '-' */
-    {0x00,0x60,0x60,0x00,0x00}, /* '.' */
-    {0x20,0x10,0x08,0x04,0x02}, /* '/' */
-    {0x3E,0x51,0x49,0x45,0x3E}, /* '0' */
-    {0x00,0x42,0x7F,0x40,0x00}, /* '1' */
-    {0x42,0x61,0x51,0x49,0x46}, /* '2' */
-    {0x21,0x41,0x45,0x4B,0x31}, /* '3' */
-    {0x18,0x14,0x12,0x7F,0x10}, /* '4' */
-    {0x27,0x45,0x45,0x45,0x39}, /* '5' */
-    {0x3C,0x4A,0x49,0x49,0x30}, /* '6' */
-    {0x01,0x71,0x09,0x05,0x03}, /* '7' */
-    {0x36,0x49,0x49,0x49,0x36}, /* '8' */
-    {0x06,0x49,0x49,0x29,0x1E}, /* '9' */
-    {0x00,0x36,0x36,0x00,0x00}, /* ':' */
-    {0x00,0x56,0x36,0x00,0x00}, /* ';' */
-    {0x08,0x14,0x22,0x41,0x00}, /* '<' */
-    {0x14,0x14,0x14,0x14,0x14}, /* '=' */
-    {0x00,0x41,0x22,0x14,0x08}, /* '>' */
-    {0x02,0x01,0x51,0x09,0x06}, /* '?' */
-    {0x32,0x49,0x79,0x41,0x3E}, /* '@' */
-    {0x7E,0x11,0x11,0x11,0x7E}, /* 'A' */
-    {0x7F,0x49,0x49,0x49,0x36}, /* 'B' */
-    {0x3E,0x41,0x41,0x41,0x22}, /* 'C' */
-    {0x7F,0x41,0x41,0x22,0x1C}, /* 'D' */
-    {0x7F,0x49,0x49,0x49,0x41}, /* 'E' */
-    {0x7F,0x09,0x09,0x09,0x01}, /* 'F' */
-    {0x3E,0x41,0x49,0x49,0x7A}, /* 'G' */
-    {0x7F,0x08,0x08,0x08,0x7F}, /* 'H' */
-    {0x00,0x41,0x7F,0x41,0x00}, /* 'I' */
-    {0x20,0x40,0x41,0x3F,0x01}, /* 'J' */
-    {0x7F,0x08,0x14,0x22,0x41}, /* 'K' */
-    {0x7F,0x40,0x40,0x40,0x40}, /* 'L' */
-    {0x7F,0x02,0x0C,0x02,0x7F}, /* 'M' */
-    {0x7F,0x04,0x08,0x10,0x7F}, /* 'N' */
-    {0x3E,0x41,0x41,0x41,0x3E}, /* 'O' */
-    {0x7F,0x09,0x09,0x09,0x06}, /* 'P' */
-    {0x3E,0x41,0x51,0x21,0x5E}, /* 'Q' */
-    {0x7F,0x09,0x19,0x29,0x46}, /* 'R' */
-    {0x46,0x49,0x49,0x49,0x31}, /* 'S' */
-    {0x01,0x01,0x7F,0x01,0x01}, /* 'T' */
-    {0x3F,0x40,0x40,0x40,0x3F}, /* 'U' */
-    {0x1F,0x20,0x40,0x20,0x1F}, /* 'V' */
-    {0x3F,0x40,0x38,0x40,0x3F}, /* 'W' */
-    {0x63,0x14,0x08,0x14,0x63}, /* 'X' */
-    {0x07,0x08,0x70,0x08,0x07}, /* 'Y' */
-    {0x61,0x51,0x49,0x45,0x43}, /* 'Z' */
-    {0x00,0x7F,0x41,0x41,0x00}, /* '[' */
-    {0x02,0x04,0x08,0x10,0x20}, /* '\\' */
-    {0x00,0x41,0x41,0x7F,0x00}, /* ']' */
-    {0x04,0x02,0x01,0x02,0x04}, /* '^' */
-    {0x40,0x40,0x40,0x40,0x40}, /* '_' */
-    {0x00,0x01,0x02,0x04,0x00}, /* '`' */
-    {0x20,0x54,0x54,0x54,0x78}, /* 'a' */
-    {0x7F,0x48,0x44,0x44,0x38}, /* 'b' */
-    {0x38,0x44,0x44,0x44,0x20}, /* 'c' */
-    {0x38,0x44,0x44,0x48,0x7F}, /* 'd' */
-    {0x38,0x54,0x54,0x54,0x18}, /* 'e' */
-    {0x08,0x7E,0x09,0x01,0x02}, /* 'f' */
-    {0x0C,0x52,0x52,0x52,0x3E}, /* 'g' */
-    {0x7F,0x08,0x04,0x04,0x78}, /* 'h' */
-    {0x00,0x44,0x7D,0x40,0x00}, /* 'i' */
-    {0x20,0x40,0x44,0x3D,0x00}, /* 'j' */
-    {0x7F,0x10,0x28,0x44,0x00}, /* 'k' */
-    {0x00,0x41,0x7F,0x40,0x00}, /* 'l' */
-    {0x7C,0x04,0x18,0x04,0x78}, /* 'm' */
-    {0x7C,0x08,0x04,0x04,0x78}, /* 'n' */
-    {0x38,0x44,0x44,0x44,0x38}, /* 'o' */
-    {0x7C,0x14,0x14,0x14,0x08}, /* 'p' */
-    {0x08,0x14,0x14,0x18,0x7C}, /* 'q' */
-    {0x7C,0x08,0x04,0x04,0x08}, /* 'r' */
-    {0x48,0x54,0x54,0x54,0x20}, /* 's' */
-    {0x04,0x3F,0x44,0x40,0x20}, /* 't' */
-    {0x3C,0x40,0x40,0x20,0x7C}, /* 'u' */
-    {0x1C,0x20,0x40,0x20,0x1C}, /* 'v' */
-    {0x3C,0x40,0x30,0x40,0x3C}, /* 'w' */
-    {0x44,0x28,0x10,0x28,0x44}, /* 'x' */
-    {0x0C,0x50,0x50,0x50,0x3C}, /* 'y' */
-    {0x44,0x64,0x54,0x4C,0x44}, /* 'z' */
-    {0x00,0x08,0x36,0x41,0x00}, /* '{' */
-    {0x00,0x00,0x7F,0x00,0x00}, /* '|' */
-    {0x00,0x41,0x36,0x08,0x00}, /* '}' */
-    {0x10,0x08,0x08,0x10,0x08}  /* '~' */
-};
-
 static inline void ptex_put(uint32_t *buf, int stride, int x, int y, uint32_t col)
 {
     if ((unsigned int)x < PHONE_TEX_W && (unsigned int)y < PHONE_TEX_H) {
@@ -9734,83 +9689,6 @@ static void ptex_ring(uint32_t *buf, int stride, int cx, int cy, int r_out, int 
     }
 }
 
-/* The vertical-mode overlay has an ASCII-only font: English where the active
- * language cannot be written with it. */
-static const char *ptex_str(I18nStrId id)
-{
-    I18nLang lang = i18n_get_lang();
-    return (lang == I18N_LANG_RU || lang == I18N_LANG_JA)
-        ? i18n_str_lang(I18N_LANG_EN, id) : i18n_str(id);
-}
-
-static int ptex_caption_x(int cx, const char *s)
-{
-    int chars = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if ((*p & 0xC0) != 0x80) chars++;
-    }
-    int x = cx - chars * 3;
-    int max_x = PHONE_TEX_W - chars * 6 - 2;
-    return x > max_x ? max_x : x;
-}
-
-static char ptex_ascii_char(const unsigned char **pp)
-{
-    const unsigned char *p = *pp;
-    if (*p < 0x80) {
-        (*pp)++;
-        return (char)*p;
-    }
-    if (*p == 0xC3 && p[1]) {
-        unsigned char c2 = p[1];
-        *pp += 2;
-        if (c2 == 0xA1 || c2 == 0x81) return 'a';
-        if (c2 == 0xA9 || c2 == 0x89) return 'e';
-        if (c2 == 0xAD || c2 == 0x8D) return 'i';
-        if (c2 == 0xB3 || c2 == 0x93) return 'o';
-        if (c2 == 0xBA || c2 == 0x9A || c2 == 0xBC) return 'u';
-        if (c2 == 0xB1) return 'n';
-        if (c2 == 0x91) return 'N';
-        if (c2 == 0xA4) return 'a';
-        if (c2 == 0x84) return 'A';
-        if (c2 == 0xB6) return 'o';
-        if (c2 == 0x96) return 'O';
-        if (c2 == 0x9C) return 'U';
-        if (c2 == 0x9F) return 's';
-        return ' ';
-    }
-    while (**pp && (**pp & 0xC0) == 0x80) (*pp)++;
-    if (**pp) (*pp)++;
-    return ' ';
-}
-
-static void ptex_text(uint32_t *buf, int stride, int x, int y, int scale, uint32_t col, const char *str)
-{
-    if (!str) return;
-    int cur_x = x;
-    const unsigned char *p = (const unsigned char *)str;
-    uint32_t shadow = RGBA8(0, 0, 0, 170);
-    while (*p) {
-        char ch = ptex_ascii_char(&p);
-        if (ch < 32 || ch > 126) ch = ' ';
-        const unsigned char *glyph = s_font5x7[(int)ch - 32];
-        for (int gx = 0; gx < 5; gx++) {
-            unsigned char col_bits = glyph[gx];
-            for (int gy = 0; gy < 7; gy++) {
-                if (col_bits & (1 << gy)) {
-                    for (int sy = 0; sy < scale; sy++) {
-                        for (int sx = 0; sx < scale; sx++) {
-                            ptex_put(buf, stride, cur_x + gx * scale + sx + 1, y + gy * scale + sy + 1, shadow);
-                            ptex_put(buf, stride, cur_x + gx * scale + sx, y + gy * scale + sy, col);
-                        }
-                    }
-                }
-            }
-        }
-        cur_x += 6 * scale;
-    }
-}
-
 static int ptex_blit_ui_icon(uint32_t *buf, int stride, UiIconId id,
                              int cx, int cy, int max_size, uint32_t tint_col)
 {
@@ -9868,6 +9746,28 @@ static int ptex_blit_ui_icon(uint32_t *buf, int stride, UiIconId id,
     return 1;
 }
 
+static const char *phone_channel(const YoutubeVideo *v)
+{
+    return player_video_author[0] ? player_video_author : v && v->channel[0] ? v->channel : "YouTube";
+}
+
+/* "@channel", as wide as fits; returns the width. */
+#define PHONE_HANDLE_SCALE 0.66f
+static int phone_handle(const YoutubeVideo *v, char *out, unsigned int size)
+{
+    const char *channel = phone_channel(v);
+    char full[128];
+    snprintf(full, sizeof(full), "%s%s", channel[0] == '@' ? "" : "@", channel);
+    text_fit(PHONE_HANDLE_SCALE, full, 190.0f, out, size);
+    return text_width(PHONE_HANDLE_SCALE, out);
+}
+
+/* The button next to it, in pixels of the texture (half the size). */
+static int phone_subscribe_x(int handle_width)
+{
+    return (72 + handle_width + 14) / 2;
+}
+
 static void rebuild_phone_ui_texture(const YoutubeVideo *v)
 {
     if (!s_phone_ui_tex) {
@@ -9889,7 +9789,6 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     }
 
     /* Titulo "Shorts" arriba a la izquierda + Iconos de altavoz, lupa y menu a la derecha */
-    ptex_text(buf, stride, 12, 16, 2, RGBA8(255, 255, 255, 255), "Shorts");
 
     /* Altavoz (x=182, y=22) */
     ptex_blit_ui_icon(buf, stride, shorts_muted ? UI_ICON_VOLUMEN_MUTE : UI_ICON_VOLUMEN,
@@ -9904,11 +9803,9 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     /* 2. Pildoras superiores: "Suscripciones" y "Transmisiones en vivo" */
     ptex_rounded_rect(buf, stride, 12, 48, 114, 20, 10, RGBA8(22, 22, 24, 165));
     ptex_blit_ui_icon(buf, stride, UI_ICON_SUSCRIPCIONES, 25, 58, 10, RGBA8(255, 255, 255, 245));
-    ptex_text(buf, stride, 34, 55, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_PHONE_SUBS));
 
     ptex_rounded_rect(buf, stride, 134, 48, 128, 20, 10, RGBA8(22, 22, 24, 165));
     ptex_blit_ui_icon(buf, stride, UI_ICON_DIRECTO, 145, 58, 11, RGBA8(255, 255, 255, 245));
-    ptex_text(buf, stride, 154, 55, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_PHONE_LIVE));
 
     /* 3. Degradado inferior para legibilidad del canal y titulo */
     for (int y = 375; y < 452; y++) {
@@ -9927,10 +9824,6 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     }
     ptex_blit_ui_icon(buf, stride, (player_like_state == 1) ? UI_ICON_CORAZON : UI_ICON_CORAZON_LINEAS,
                       rx, 222, 15, lk_col);
-    unsigned long like_cnt = (v && v->views > 0 ? (v->views / 12 + 120) : 27000) + (player_like_state == 1 ? 1 : 0);
-    char lk_str[20];
-    format_views(like_cnt, lk_str, sizeof(lk_str));
-    ptex_text(buf, stride, rx - (int)strlen(lk_str) * 3, 234, 1, RGBA8(255, 255, 255, 255), lk_str);
 
     /* 4.2 Comentarios (y=266) */
     if (shorts_focus_btn == SHORTS_BTN_COMMENTS) {
@@ -9938,9 +9831,6 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     }
     ptex_blit_ui_icon(buf, stride, shorts_show_comments ? UI_ICON_COMENTARIO : UI_ICON_COMENTARIO_LINEAS,
                       rx, 266, 15, RGBA8(255, 255, 255, 255));
-    char cm_str[16];
-    snprintf(cm_str, sizeof(cm_str), "%u", shorts_comment_count > 0 ? (shorts_comment_count * 23) : 138);
-    ptex_text(buf, stride, rx - (int)strlen(cm_str) * 3, 278, 1, RGBA8(255, 255, 255, 255), cm_str);
 
     /* 4.3 Guardar / Bookmark (y=310) */
     if (shorts_focus_btn == SHORTS_BTN_DISLIKE) {
@@ -9948,23 +9838,17 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     }
     ptex_blit_ui_icon(buf, stride, player_is_saved ? UI_ICON_GUARDAR : UI_ICON_GUARDAR_LINEAS,
                       rx, 310, 14, RGBA8(255, 255, 255, 255));
-    ptex_text(buf, stride, ptex_caption_x(rx, ptex_str(STR_SAVE)), 322, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_SAVE));
 
     /* 4.4 Compartir (y=354) */
     if (shorts_focus_btn == SHORTS_BTN_SHARE) {
         ptex_ring(buf, stride, rx, 354, 13, 11, RGBA8(255, 255, 255, 220));
     }
     ptex_blit_ui_icon(buf, stride, UI_ICON_COMPARTIR_LINEAS, rx, 354, 15, RGBA8(255, 255, 255, 255));
-    ptex_text(buf, stride, ptex_caption_x(rx, ptex_str(STR_SHARE)), 366, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_SHARE));
 
     /* 4.5 Remix (y=396) */
     ptex_ring(buf, stride, rx, 396, 7, 5, RGBA8(255, 255, 255, 255));
-    ptex_text(buf, stride, rx - 15, 408, 1, RGBA8(255, 255, 255, 255), "Remix");
 
     /* 4.6 Insignia cuadrada del canal abajo a la derecha (x=235, y=424, 22x22) */
-    const char *raw_ch = (player_video_author[0]) ? player_video_author : (v && v->channel[0] ? v->channel : "YouTube");
-    char ch_init[5];
-    first_letter(raw_ch[0] == '@' && raw_ch[1] ? raw_ch + 1 : raw_ch, "C", ch_init);
     ptex_rounded_rect(buf, stride, rx - 11, 422, 22, 22, 4, RGBA8(245, 245, 245, 255));
     if (player_author_avatar_tex) {
         int aw = (int)vita2d_texture_get_width(player_author_avatar_tex);
@@ -9982,23 +9866,9 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
         }
     } else {
         ptex_rounded_rect(buf, stride, rx - 9, 424, 18, 18, 3, RGBA8(45, 95, 175, 255));
-        ptex_text(buf, stride, rx - 4, 427, 1, RGBA8(255, 255, 255, 255), ch_init);
     }
 
-    /* 5. Bloque Inferior Izquierdo: Avatar + @canal + Pildora Blanca ptex_str(STR_PLAYER_SUBSCRIBE) + Titulo */
-    char handle_str[24];
-    if (raw_ch[0] == '@') {
-        shorten_title(raw_ch, handle_str, 15);
-    } else {
-        char tmp_h[20];
-        shorten_title(raw_ch, tmp_h, 13);
-        for (int i = 0; tmp_h[i]; i++) {
-            if (tmp_h[i] == ' ') tmp_h[i] = '_';
-            else tmp_h[i] = (char)tolower((unsigned char)tmp_h[i]);
-        }
-        snprintf(handle_str, sizeof(handle_str), "@%s", tmp_h);
-    }
-
+    /* 5. Bloque Inferior Izquierdo: Avatar + @canal + Pildora Blanca + Titulo */
     if (player_author_avatar_tex) {
         int aw = (int)vita2d_texture_get_width(player_author_avatar_tex);
         int ah = (int)vita2d_texture_get_height(player_author_avatar_tex);
@@ -10017,41 +9887,15 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
         }
     } else {
         ptex_circle(buf, stride, 22, 408, 9, RGBA8(65, 115, 195, 255));
-        ptex_text(buf, stride, 19, 405, 1, RGBA8(255, 255, 255, 255), ch_init);
     }
-    ptex_text(buf, stride, 36, 405, 1, RGBA8(255, 255, 255, 255), handle_str);
 
-    int sub_x = 36 + (int)strlen(handle_str) * 6 + 6;
-    if (sub_x > 132) sub_x = 132;
+    char handle[96];
+    int sub_x = phone_subscribe_x(phone_handle(v, handle, sizeof(handle)));
     uint32_t sub_bg = player_is_subscribed ? RGBA8(48, 48, 54, 245) : RGBA8(250, 250, 250, 255);
-    uint32_t sub_fg = player_is_subscribed ? RGBA8(240, 240, 245, 255) : RGBA8(15, 15, 15, 255);
     if (shorts_focus_btn == SHORTS_BTN_SUBSCRIBE) {
         ptex_rounded_rect(buf, stride, sub_x - 2, 397, 78, 22, 11, RGBA8(255, 35, 55, 255));
     }
     ptex_rounded_rect(buf, stride, sub_x, 399, 74, 18, 9, sub_bg);
-    ptex_text(buf, stride, sub_x + (player_is_subscribed ? 13 : 4), 405, 1, sub_fg,
-              player_is_subscribed ? ptex_str(STR_PLAYER_SUBSCRIBED) : ptex_str(STR_PLAYER_SUBSCRIBE));
-
-    const char *full_title = (v && v->title[0]) ? v->title : "YouTube Short";
-    char t_l1[36] = {0};
-    char t_l2[36] = {0};
-    size_t tlen = strlen(full_title);
-    if (tlen <= 34) {
-        snprintf(t_l1, sizeof(t_l1), "%s", full_title);
-    } else {
-        size_t sp = 34;
-        while (sp > 16 && full_title[sp] != ' ') sp--;
-        if (full_title[sp] != ' ') sp = 34;
-        memcpy(t_l1, full_title, sp);
-        t_l1[sp] = '\0';
-        const char *rem = full_title + sp;
-        while (*rem == ' ') rem++;
-        shorten_title(rem, t_l2, 34);
-    }
-    ptex_text(buf, stride, 12, 426, 1, RGBA8(255, 255, 255, 255), t_l1);
-    if (t_l2[0]) {
-        ptex_text(buf, stride, 12, 437, 1, RGBA8(255, 255, 255, 255), t_l2);
-    }
 
     /* 6. Barra de navegacion inferior del telefono (Home, Shorts, +, Perfil) */
     ptex_rect(buf, stride, 0, 452, PHONE_TEX_W, 28, RGBA8(10, 10, 12, 252));
@@ -10065,36 +9909,95 @@ static void rebuild_phone_ui_texture(const YoutubeVideo *v)
     ptex_rect(buf, stride, 168, 460, 1, 7, RGBA8(235, 235, 240, 255));
     /* Icono Perfil (x=234, y=464) */
     ptex_circle(buf, stride, 234, 463, 7, RGBA8(220, 85, 20, 255));
-    ptex_text(buf, stride, 231, 460, 1, RGBA8(255, 255, 255, 255),
-              youtube_is_logged_in() ? "U" : "A");
     /* Barra gestual inferior del telefono */
     ptex_rounded_rect(buf, stride, 92, 476, 88, 2, 1, RGBA8(170, 170, 175, 220));
 
     /* 7. Hoja de comentarios superpuesta si esta abierta */
     if (shorts_show_comments) {
         ptex_rounded_rect(buf, stride, 6, 150, PHONE_TEX_W - 12, 296, 8, RGBA8(20, 20, 24, 248));
-        ptex_text(buf, stride, 16, 160, 1, RGBA8(255, 255, 255, 255), ptex_str(STR_PHONE_COMMENTS));
         ptex_rect(buf, stride, 14, 172, PHONE_TEX_W - 28, 1, RGBA8(60, 60, 70, 255));
         for (unsigned int i = 0; i < 4 && (shorts_comment_scroll + i) < shorts_comment_count; i++) {
-            const YoutubeComment *c = &shorts_comments[shorts_comment_scroll + i];
-            int cy = 180 + (int)i * 64;
-            ptex_rounded_rect(buf, stride, 12, cy, PHONE_TEX_W - 24, 56, 5, RGBA8(32, 32, 38, 255));
-            char a_line[36];
-            shorten_title(c->author[0] ? c->author : "@user", a_line, sizeof(a_line));
-            ptex_text(buf, stride, 18, cy + 6, 1, RGBA8(180, 195, 235, 255), a_line);
-            char c_l1[38] = {0}, c_l2[38] = {0};
-            shorten_title(c->text, c_l1, 36);
-            if (strlen(c->text) > 34) {
-                shorten_title(c->text + 34, c_l2, 36);
-            }
-            ptex_text(buf, stride, 18, cy + 20, 1, RGBA8(245, 245, 250, 255), c_l1);
-            if (c_l2[0]) {
-                ptex_text(buf, stride, 18, cy + 32, 1, RGBA8(225, 225, 235, 255), c_l2);
-            }
+            ptex_rounded_rect(buf, stride, 12, 180 + (int)i * 64, PHONE_TEX_W - 24, 56, 5, RGBA8(32, 32, 38, 255));
         }
     }
 
     s_phone_ui_dirty = 0;
+}
+
+/* Text over the video, with a shadow to stay readable. */
+static void phone_text(float x, float y, float scale, const char *text)
+{
+    draw_text(x + 2.0f, y + 2.0f, RGBA8(0, 0, 0, 170), scale, text);
+    draw_text(x, y, RGBA8(255, 255, 255, 255), scale, text);
+}
+
+static void phone_caption(float cx, float y, const char *text)
+{
+    float w = (float)text_width(0.52f, text), x = cx - w * 0.5f;
+    if (x + w > 540.0f) x = 540.0f - w;
+    phone_text(x, y, 0.52f, text);
+}
+
+static void phone_letter(float cx, float cy, float scale, const char *letter)
+{
+    draw_text(cx - (float)text_width(scale, letter) * 0.5f, cy + (float)text_px(scale) * 0.36f,
+              RGBA8(255, 255, 255, 255), scale, letter);
+}
+
+/* All text of the upright view, on a screen of 544 x 960: twice the
+ * coordinates of the texture with the shapes. */
+static void draw_phone_texts(const YoutubeVideo *v)
+{
+    const unsigned int white = RGBA8(255, 255, 255, 255);
+    const float rx = 492.0f;
+    char text[160];
+
+    phone_text(24.0f, 57.0f, 1.0f, "Shorts");
+    text_fit(0.60f, i18n_str(STR_PHONE_SUBS), 174.0f, text, sizeof(text));
+    draw_text(68.0f, 123.0f, white, 0.60f, text);
+    text_fit(0.60f, i18n_str(STR_PHONE_LIVE), 204.0f, text, sizeof(text));
+    draw_text(308.0f, 123.0f, white, 0.60f, text);
+    phone_letter(468.0f, 926.0f, 0.52f, youtube_is_logged_in() ? "U" : "A");
+
+    if (shorts_show_comments) {
+        draw_text_with_buttons(32.0f, 334.0f, white, 0.66f, i18n_str(STR_PHONE_COMMENTS));
+        for (unsigned int i = 0; i < 4 && shorts_comment_scroll + i < shorts_comment_count; ++i) {
+            const YoutubeComment *c = &shorts_comments[shorts_comment_scroll + i];
+            float y = 360.0f + (float)i * 128.0f;
+            text_fit(0.58f, c->author[0] ? c->author : "@user", 472.0f, text, sizeof(text));
+            draw_text(36.0f, y + 24.0f, RGBA8(180, 195, 235, 255), 0.58f, text);
+            draw_wrapped_lines(36.0f, y + 49.0f, 25.0f, 472.0f, 0.60f,
+                               RGBA8(245, 245, 250, 255), c->text, 3, 0);
+        }
+        return;
+    }
+
+    unsigned long likes = (v && v->views > 0 ? (v->views / 12 + 120) : 27000) + (player_like_state == 1 ? 1 : 0);
+    format_views(likes, text, 20);
+    phone_caption(rx, 484.0f, text);
+    snprintf(text, sizeof(text), "%u", shorts_comment_count > 0 ? shorts_comment_count * 23 : 138);
+    phone_caption(rx, 572.0f, text);
+    phone_caption(rx, 660.0f, i18n_str(STR_SAVE));
+    phone_caption(rx, 748.0f, i18n_str(STR_SHARE));
+    phone_caption(rx, 832.0f, "Remix");
+
+    if (!player_author_avatar_tex) {
+        const char *channel = phone_channel(v);
+        char letter[5];
+        first_letter(channel[0] == '@' && channel[1] ? channel + 1 : channel, "C", letter);
+        phone_letter(rx, 866.0f, 0.66f, letter);
+        phone_letter(44.0f, 816.0f, 0.60f, letter);
+    }
+    int handle_width = phone_handle(v, text, sizeof(text));
+    phone_text(72.0f, 823.0f, PHONE_HANDLE_SCALE, text);
+    text_fit(0.56f, i18n_str(player_is_subscribed ? STR_PLAYER_SUBSCRIBED : STR_PLAYER_SUBSCRIBE),
+             138.0f, text, sizeof(text));
+    draw_text((float)phone_subscribe_x(handle_width) * 2.0f + 74.0f - (float)text_width(0.56f, text) * 0.5f,
+              822.0f, player_is_subscribed ? RGBA8(240, 240, 245, 255) : RGBA8(15, 15, 15, 255), 0.56f, text);
+
+    const char *title = v && v->title[0] ? v->title : "YouTube Short";
+    draw_wrapped_lines(26.0f, 864.0f, 26.0f, 430.0f, 0.64f, RGBA8(0, 0, 0, 170), title, 2, 0);
+    draw_wrapped_lines(24.0f, 862.0f, 26.0f, 430.0f, 0.64f, white, title, 2, 0);
 }
 
 static void draw_shorts_phone_view(const YoutubeVideo *v, float prog)
@@ -10117,6 +10020,9 @@ static void draw_shorts_phone_view(const YoutubeVideo *v, float prog)
             angle,
             136.0f, 240.0f
         );
+        text_begin_portrait(shorts_phone_clockwise);
+        draw_phone_texts(v);
+        text_end_portrait();
     }
 
     /* 4. Dibujar la barra de progreso roja en tiempo real sobre el borde de la barra inferior (py=902) */
@@ -10543,6 +10449,139 @@ static void draw_shorts_view(void)
     }
 }
 
+static void draw_setting_row(float x, float y, float w, int selected, int focused)
+{
+    draw_rounded_rectangle(x, y, w, SETTINGS_ROW_H, 8.0f,
+                           selected ? RGBA8(48, 48, 48, 255) : RGBA8(28, 28, 28, 255));
+    if (focused) {
+        draw_rounded_outline(x - 2.0f, y - 2.0f, w + 4.0f, SETTINGS_ROW_H + 4.0f, 10.0f, 2.0f,
+                             RGBA8(255, 255, 255, 255));
+    }
+}
+
+static void setting_texts(Setting setting, const char **label, char *value, size_t size)
+{
+    const char *text = "";
+    I18nStrId id = STR_SET_QUALITY;
+    switch (setting) {
+    case SETTING_QUALITY:
+        text = youtube_quality_label();
+        break;
+    case SETTING_AUTOPLAY:
+        id = STR_SET_AUTOPLAY;
+        text = i18n_str(youtube_autoplay() ? STR_YES : STR_NO);
+        break;
+    case SETTING_LANGUAGE:
+        *label = i18n_str(STR_SET_LANGUAGE);
+        i18n_format_setting_value(value, size);
+        return;
+    case SETTING_REGION:
+        id = STR_SET_REGION;
+        text = youtube_region_setting_label();
+        break;
+    case SETTING_CLOCK:
+        id = STR_SET_CLOCK;
+        text = i18n_str(youtube_clock_24h() ? STR_SET_CLOCK_24 : STR_SET_CLOCK_12);
+        break;
+    case SETTING_LEFT_HANDED:
+        id = STR_SET_LEFT_HANDED;
+        text = i18n_str(youtube_left_handed() ? STR_YES : STR_NO);
+        break;
+    case SETTING_REAR_TOUCH:
+        id = STR_SET_REAR_TOUCH;
+        text = i18n_str(youtube_rear_touch() ? STR_YES : STR_NO);
+        break;
+    }
+    *label = i18n_str(id);
+    snprintf(value, size, "%s", text);
+}
+
+static void draw_settings(void)
+{
+    const unsigned int white = RGBA8(255, 255, 255, 255), grey = RGBA8(185, 190, 200, 255);
+    draw_text(76.0f, 74.0f, white, 0.85f, i18n_str(STR_SET_TITLE));
+
+    for (unsigned int i = 0; i < SETTINGS_GROUPS; ++i) {
+        float y = SETTINGS_TOP + (float)i * SETTINGS_PITCH;
+        int selected = settings_group == i;
+        draw_setting_row(SETTINGS_LEFT_X, y, SETTINGS_LEFT_W, selected,
+                         selected && !settings_in_group && !sidebar_active);
+        draw_text(SETTINGS_LEFT_X + 18.0f, y + 31.0f, selected ? white : grey, 0.74f,
+                  i18n_str(settings_groups[i].title));
+    }
+    vita2d_draw_rectangle(337.0f, SETTINGS_TOP, 1.0f, 380.0f, RGBA8(48, 48, 48, 255));
+
+    if (settings_group == SETTINGS_ACCOUNT) {
+        float cx = SETTINGS_RIGHT_X + SETTINGS_RIGHT_W * 0.5f;
+        char name[96], fitted[96];
+        const char *state = i18n_str(youtube_is_logged_in() ? STR_SET_ACCOUNT_CONNECTED
+                                                            : STR_SET_ACCOUNT_SIGNIN);
+        draw_account_picture(cx, 210.0f, 60.0f, RGBA8(15, 15, 15, 255));
+        if (youtube_is_logged_in()) {
+            account_name(name, sizeof(name));
+            text_fit(0.95f, name, SETTINGS_RIGHT_W - 40.0f, fitted, sizeof(fitted));
+            draw_text(cx - (float)text_width(0.95f, fitted) * 0.5f, 312.0f, white, 0.95f, fitted);
+        }
+        draw_text(cx - (float)text_width(0.70f, state) * 0.5f, 344.0f, grey, 0.70f, state);
+        return;
+    }
+    for (unsigned int i = 0; i < settings_groups[settings_group].count; ++i) {
+        float y = SETTINGS_TOP + (float)i * SETTINGS_PITCH;
+        int focused = settings_in_group && selected_setting == i && !sidebar_active;
+        const char *label = "";
+        char value[64];
+        setting_texts(settings_groups[settings_group].settings[i], &label, value, sizeof(value));
+        draw_setting_row(SETTINGS_RIGHT_X, y, SETTINGS_RIGHT_W, focused, focused);
+        draw_text(SETTINGS_RIGHT_X + 18.0f, y + 31.0f, white, 0.74f, label);
+        draw_text(SETTINGS_RIGHT_X + SETTINGS_RIGHT_W - 18.0f - (float)text_width(0.72f, value),
+                  y + 31.0f, focused ? white : grey, 0.72f, value);
+    }
+    draw_text(SETTINGS_RIGHT_X, 497.0f, RGBA8(140, 140, 140, 255), 0.60f,
+              i18n_str(STR_SET_SAVED_AUTO));
+}
+
+static void draw_clock(void)
+{
+    SceDateTime now;
+    char text[16];
+    if (sceRtcGetCurrentClockLocalTime(&now) < 0) return;
+    if (youtube_clock_24h()) {
+        snprintf(text, sizeof(text), "%02u:%02u", now.hour % 24u, now.minute % 60u);
+    } else {
+        unsigned int hour = now.hour % 12u;
+        snprintf(text, sizeof(text), "%u:%02u %s", hour ? hour : 12u, now.minute % 60u,
+                 now.hour < 12 ? "AM" : "PM");
+    }
+    draw_text(480.0f - (float)text_width(0.85f, text) * 0.5f, 35.0f,
+              RGBA8(235, 235, 235, 255), 0.85f, text);
+}
+
+/* Charge of the battery in the bottom right corner; green while charging. */
+static void draw_battery(void)
+{
+    static int percent = -1, charging;
+    static unsigned int checked_at;
+    if (percent < 0 || anim_tick - checked_at >= 120) {
+        percent = scePowerGetBatteryLifePercent();
+        charging = scePowerIsBatteryCharging();
+        checked_at = anim_tick;
+    }
+    if (percent < 0 || percent > 100) return;       /* there is none */
+
+    const float x = 908.0f, y = 517.0f, w = 30.0f, h = 15.0f;
+    unsigned int frame = RGBA8(170, 170, 170, 255);
+    unsigned int fill = charging ? RGBA8(80, 200, 110, 255)
+        : percent <= 20 ? RGBA8(235, 70, 60, 255) : RGBA8(215, 215, 215, 255);
+    vita2d_draw_rectangle(x, y, w, 2.0f, frame);
+    vita2d_draw_rectangle(x, y + h - 2.0f, w, 2.0f, frame);
+    vita2d_draw_rectangle(x, y + 2.0f, 2.0f, h - 4.0f, frame);
+    vita2d_draw_rectangle(x + w - 2.0f, y + 2.0f, 2.0f, h - 4.0f, frame);
+    vita2d_draw_rectangle(x + w, y + 4.0f, 3.0f, h - 8.0f, frame);
+    float level = (w - 8.0f) * (float)percent / 100.0f;
+    if (level < 2.0f) level = 2.0f;
+    vita2d_draw_rectangle(x + 4.0f, y + 4.0f, level, h - 8.0f, fill);
+}
+
 void home_draw(void)
 {
     s_spinner_tick++;
@@ -10623,6 +10662,7 @@ void home_draw(void)
 
     /* 1. Header estilo YouTube TV: Avatar + Pildora Buscar + Logo YouTube */
     draw_header_avatar();
+    draw_clock();
 
     unsigned int pill_bg = keyboard_active ? RGBA8(245, 245, 245, 255) : RGBA8(38, 38, 38, 255);
     unsigned int pill_fg = keyboard_active ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255);
@@ -10669,50 +10709,7 @@ void home_draw(void)
         draw_text(320.0f, 74.0f, RGBA8(170, 170, 170, 255), 0.65f,
                   search_label);
     } else if (active_view == 5) {
-        char lang_val[48];
-        i18n_format_setting_value(lang_val, sizeof(lang_val));
-
-        const char *set_labels[8] = {
-            i18n_str(STR_SET_QUALITY),
-            i18n_str(STR_SET_AUTOPLAY),
-            i18n_str(STR_SET_LANGUAGE),
-            i18n_str(STR_SET_REGION),
-            i18n_str(STR_SET_REAR_TOUCH),
-            i18n_str(STR_SET_LEFT_HANDED),
-            i18n_str(STR_SET_THEME),
-            i18n_str(STR_SET_ACCOUNT)
-        };
-        const char *set_values[8] = {
-            youtube_quality_label(),
-            youtube_autoplay() ? i18n_str(STR_YES) : i18n_str(STR_NO),
-            lang_val,
-            youtube_region_setting_label(),
-            youtube_rear_touch() ? i18n_str(STR_YES) : i18n_str(STR_NO),
-            youtube_left_handed() ? i18n_str(STR_YES) : i18n_str(STR_NO),
-            i18n_str(STR_SET_THEME_DARK),
-            youtube_is_logged_in() ? i18n_str(STR_SET_ACCOUNT_CONNECTED) : i18n_str(STR_SET_ACCOUNT_SIGNIN)
-        };
-
-        draw_text(76.0f, 74.0f, RGBA8(255, 255, 255, 255), 0.85f,
-                  i18n_str(STR_SET_TITLE));
-
-        for (unsigned int si = 0; si < 8; si++) {
-            float ry = 100.0f + (float)si * 48.0f;
-            int is_sel = (selected_setting == si);
-            draw_rounded_rectangle(76.0f, ry, 600.0f, 42.0f, 8.0f,
-                                   is_sel ? RGBA8(45, 45, 45, 255) : RGBA8(28, 28, 28, 255));
-            if (is_sel) {
-                draw_rounded_outline(74.0f, ry - 2.0f, 604.0f, 46.0f, 10.0f, 2.0f, RGBA8(255, 255, 255, 255));
-            }
-            draw_text(96.0f, ry + 28.0f, RGBA8(255, 255, 255, 255), 0.74f, set_labels[si]);
-            float vw = (float)text_width(0.72f, set_values[si]);
-            draw_text(656.0f - vw, ry + 28.0f,
-                      is_sel ? RGBA8(255, 255, 255, 255) : RGBA8(185, 190, 200, 255),
-                      0.72f, set_values[si]);
-        }
-
-        draw_text(76.0f, 505.0f, RGBA8(140, 140, 140, 255), 0.62f,
-                  i18n_str(STR_SET_SAVED_AUTO));
+        draw_settings();
     } else {
         const char *view_title = active_view == 1 ? i18n_str(STR_NAV_SHORTS)
             : active_view == 2 ? i18n_str(STR_NAV_TRENDING)
@@ -10813,7 +10810,11 @@ void home_draw(void)
             draw_text_with_buttons(94.0f + w, 530, RGBA8(130, 130, 130, 255), 0.52f, "[L] [R] A-Z");
         }
     }
+    vita2d_enable_clipping();
+    vita2d_set_clip_rectangle(676, 508, 898, 544);
     draw_text_with_buttons(680, 530, RGBA8(140, 140, 140, 255), 0.52f, status_message);
+    vita2d_disable_clipping();
+    draw_battery();
 
     if (search_results_active && !keyboard_active && !search_worker_cancel &&
         (search_kind == LIST_OF_SEARCH || search_worker_state == 1) &&

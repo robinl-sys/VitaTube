@@ -15,6 +15,8 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 | Touch | Drag to scroll; tap a card once to select it and again to open it; in the list of channels, drag the bar on the right to run through the alphabet |
 | Rear touch pad | Drag to scroll (can be turned off in Settings) |
 
+In Settings, the groups are on the left and their entries on the right: Right or Cross goes into a group, Left or Circle back out. "Account" opens the account window directly.
+
 ## Search keyboard
 
 | Input | Action |

@@ -37,6 +37,8 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - A redesigned player with larger buttons, real suggested videos and a left-handed mode
 - Pages for your subscribed channels and your playlists
 - Lists to pick the region and display language from
+- Titles in Korean, Chinese, Thai, Arabic, Hebrew and Hindi, and with emoji
+- Settings in groups, a clock and a battery symbol
 - Improved translations, especially German
 - Timestamped logs from the last three runs
 
@@ -58,4 +60,4 @@ Download `VitaTube.vpk` from the [releases of this fork](https://github.com/robi
 
 ## Credits
 
-VitaTube was created by the authors of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube). It is built with [VitaSDK](https://vitasdk.org), [vita2d](https://github.com/xerpi/vita2d), [libmpv](https://mpv.io/), [FFmpeg](https://ffmpeg.org/), [libcurl](https://curl.se/libcurl/), [OpenSSL](https://www.openssl.org/), [Jansson](https://digip.org/jansson/) and [cJSON](https://github.com/DaveGamble/cJSON). The interface font is Noto Sans, and emoji come from Noto Emoji, both under the SIL Open Font License ([Noto Sans](assets/fonts/NotoSans-LICENSE.txt), [Noto Emoji](assets/fonts/NotoEmoji-LICENSE.txt)).
+VitaTube was created by the authors of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube). It is built with [VitaSDK](https://vitasdk.org), [vita2d](https://github.com/xerpi/vita2d), [libmpv](https://mpv.io/), [FFmpeg](https://ffmpeg.org/), [libcurl](https://curl.se/libcurl/), [OpenSSL](https://www.openssl.org/), [Jansson](https://digip.org/jansson/) and [cJSON](https://github.com/DaveGamble/cJSON). The interface font is Noto Sans, with its Thai, Arabic, Hebrew and Devanagari versions, and emoji come from Noto Emoji, all under the SIL Open Font License ([Noto Sans](assets/fonts/NotoSans-LICENSE.txt), [other scripts](assets/fonts/NotoSansScripts-LICENSE.txt), [Noto Emoji](assets/fonts/NotoEmoji-LICENSE.txt)). [HarfBuzz](https://harfbuzz.github.io/) and [FriBidi](https://github.com/fribidi/fribidi) lay out these scripts.

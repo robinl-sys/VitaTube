@@ -26,6 +26,7 @@ add_executable(${PROJECT_NAME}
     src/innertube/innertube.c
     src/ui/home.c
     src/ui/text.c
+    src/ui/shape.c
     src/ui/names.c
     src/network/http.c
     src/network/tls.c
@@ -50,6 +51,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     src/youtube
     src/player
     ${CMAKE_CURRENT_SOURCE_DIR}/build/vita-media/include
+    $ENV{VITASDK}/arm-vita-eabi/include/freetype2
 )
 
 target_link_directories(${PROJECT_NAME} PRIVATE
@@ -118,6 +120,11 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     FILE assets/fonts/NotoSans-LICENSE.txt assets/fonts/NotoSans-LICENSE.txt
     FILE assets/fonts/NotoEmoji-VitaTube.ttf assets/fonts/NotoEmoji-VitaTube.ttf
     FILE assets/fonts/NotoEmoji-LICENSE.txt assets/fonts/NotoEmoji-LICENSE.txt
+    FILE assets/fonts/NotoSansThai-Medium.ttf assets/fonts/NotoSansThai-Medium.ttf
+    FILE assets/fonts/NotoSansArabic-Medium.ttf assets/fonts/NotoSansArabic-Medium.ttf
+    FILE assets/fonts/NotoSansHebrew-Medium.ttf assets/fonts/NotoSansHebrew-Medium.ttf
+    FILE assets/fonts/NotoSansDevanagari-Medium.ttf assets/fonts/NotoSansDevanagari-Medium.ttf
+    FILE assets/fonts/NotoSansScripts-LICENSE.txt assets/fonts/NotoSansScripts-LICENSE.txt
     FILE assets/certs/google-roots.pem assets/certs/google-roots.pem
     FILE assets/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
     FILE assets/livearea/contents/startup.png sce_sys/livearea/contents/startup.png

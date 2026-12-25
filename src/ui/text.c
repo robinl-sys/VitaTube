@@ -1,9 +1,11 @@
 #include "text.h"
 #include "text_tables.h"
+#include "shape.h"
 #include "log.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <fribidi/fribidi.h>
 
 #define FONT_PATH "app0:assets/fonts/NotoSans-Medium.ttf"
 /* Noto Emoji, with U+1F000 to U+1FAFF moved to U+E000 */
@@ -50,7 +52,8 @@ static unsigned int utf8_next(const char *s, unsigned int *cp)
 /* The console's own fonts for what the bundled ones lack. The library keeps
  * every character it has drawn in a texture of fixed size, and leaves out what
  * no longer fits; so the font is loaded anew before that happens. */
-enum { FONT_BUNDLED, FONT_EMOJI, FONT_JAPANESE, FONT_KOREAN, FONT_CHINESE, FONT_COUNT, FONT_NONE };
+enum { FONT_BUNDLED, FONT_EMOJI, FONT_JAPANESE, FONT_KOREAN, FONT_CHINESE, FONT_COUNT,
+       FONT_SHAPED = FONT_COUNT, FONT_NONE = FONT_SHAPED + SHAPE_COUNT };
 #define GLYPH_LIMIT 360
 #define FRAMES_BETWEEN_LOADS 600
 
@@ -103,6 +106,7 @@ void text_init(void)
 void text_update(void)
 {
     ++s_frame;
+    shape_update();
     for (int i = FONT_EMOJI; i < FONT_COUNT; ++i) {
         if (!s_system[i].font) {
             if (s_system[i].wanted && !s_system[i].failed) load_system_font(i);
@@ -122,6 +126,7 @@ void text_shutdown(void)
         s_fonts[i] = NULL;
     }
     for (int i = FONT_EMOJI; i < FONT_COUNT; ++i) free_system_font(i);
+    shape_shutdown();
 }
 
 static int is_ideograph(unsigned int cp)
@@ -172,6 +177,20 @@ static unsigned int plain_letter(unsigned int cp)
     return cp;
 }
 
+static int shaped_script(unsigned int c)
+{
+    if (c >= 0x0590 && c < 0x0600) return SHAPE_HEBREW;
+    if (c >= 0x0600 && c < 0x0700) return SHAPE_ARABIC;
+    if ((c >= 0x0750 && c < 0x0780) || (c >= 0x08A0 && c < 0x0900)) return SHAPE_ARABIC;
+    if (c >= 0x0900 && c < 0x0980) return SHAPE_DEVANAGARI;
+    if (c >= 0x0E00 && c < 0x0E80) return SHAPE_THAI;
+    if (c >= 0x1CD0 && c < 0x1D00) return SHAPE_DEVANAGARI;
+    if (c >= 0xA8E0 && c < 0xA900) return SHAPE_DEVANAGARI;
+    if (c >= 0xFB1D && c < 0xFB50) return SHAPE_HEBREW;
+    if ((c >= 0xFB50 && c < 0xFE00) || (c >= 0xFE70 && c < 0xFEFF)) return SHAPE_ARABIC;
+    return -1;
+}
+
 /* The font for a character, which may be replaced by another one. */
 static int font_for(unsigned int *cp, int chinese)
 {
@@ -180,6 +199,8 @@ static int font_for(unsigned int *cp, int chinese)
         c == 0xFEFF || c == 0x20E3 || (c >= 0x1F3FB && c < 0x1F400) || c >= 0xE0000) {
         return FONT_NONE;       /* joiners, variants and skin tones */
     }
+    int script = shaped_script(c);
+    if (script >= 0) return FONT_SHAPED + script;
     if (c < 0x2070 || (c >= 0x20A0 && c < 0x20D0)) return FONT_BUNDLED;
     if (c >= 0x2000 && c < 0x3300 &&
         (s_emoji_signs[(c - 0x2000) / 32] >> ((c - 0x2000) % 32) & 1)) return FONT_EMOJI;
@@ -215,10 +236,13 @@ static unsigned int put_utf8(char *out, unsigned int cp)
     return 3;
 }
 
-static int draw_run(int draw, int which, float x, float y, unsigned int color,
+static int draw_run(int draw, int which, int rtl, float x, float y, unsigned int color,
                     unsigned int size, const char *run)
 {
     int px = s_sizes[size];
+    if (which >= FONT_SHAPED) {
+        return shape_text(draw, which - FONT_SHAPED, rtl, x, y, color, px, run);
+    }
     if (which != FONT_BUNDLED && !s_system[which].font) {
         s_system[which].wanted = 1;
         which = FONT_JAPANESE;      /* for this frame, or if there is no such font */
@@ -247,42 +271,180 @@ static int draw_run(int draw, int which, float x, float y, unsigned int color,
     return vita2d_pvf_text_width(font, scale, run);
 }
 
+typedef struct {
+    int font, joined, chinese;
+} Reader;
+
+/* The next character to draw and its font; FONT_NONE at the end. */
+static int next_char(const char **s, Reader *r, unsigned int *cp)
+{
+    while (**s) {
+        *s += utf8_next(*s, cp);
+        /* joiners decide on the form of letters in these scripts */
+        if ((*cp == 0x200C || *cp == 0x200D) && r->font >= FONT_SHAPED) return r->font;
+        int joiner = *cp == 0x200D;
+        int which = font_for(cp, r->chinese);
+        /* of several emoji joined into one, the first has to do */
+        int leave_out = which == FONT_NONE || (r->joined && which == FONT_EMOJI);
+        if (joiner || which != FONT_NONE) r->joined = joiner;
+        if (leave_out) continue;
+        r->font = which;
+        if (which < FONT_COUNT && which != FONT_BUNDLED &&
+            !(s_system[which].seen[*cp / 32] >> (*cp % 32) & 1)) {
+            s_system[which].seen[*cp / 32] |= 1u << (*cp % 32);
+            ++s_system[which].glyphs;
+        }
+        return which;
+    }
+    return FONT_NONE;
+}
+
+typedef struct {
+    int draw;
+    float x, y;
+    unsigned int color, size, len;
+    int font, rtl;
+    char run[256];
+} Pen;
+
+static void pen_flush(Pen *p)
+{
+    if (!p->len) return;
+    p->run[p->len] = '\0';
+    p->x += (float)draw_run(p->draw, p->font, p->rtl, p->x, p->y, p->color, p->size, p->run);
+    p->len = 0;
+}
+
+static void pen_put(Pen *p, int font, int rtl, unsigned int cp)
+{
+    if (font != p->font || rtl != p->rtl || p->len + 4 > sizeof(p->run)) pen_flush(p);
+    p->font = font;
+    p->rtl = rtl;
+    p->len += put_utf8(p->run + p->len, cp);
+}
+
+static int is_right_to_left(const char *s)
+{
+    unsigned int cp;
+    while (*s) {
+        s += utf8_next(s, &cp);
+        int script = shaped_script(cp);
+        if (script == SHAPE_ARABIC || script == SHAPE_HEBREW) return 1;
+    }
+    return 0;
+}
+
+/* Text with Arabic or Hebrew in it: pieces of one direction and font, put into
+ * the order in which they are seen from left to right. */
+#define BIDI_MAX 400
+static void draw_bidi(Pen *pen, Reader *reader, const char *s)
+{
+    static FriBidiChar text[BIDI_MAX];
+    static FriBidiCharType types[BIDI_MAX];
+    static FriBidiBracketType brackets[BIDI_MAX];
+    static FriBidiLevel levels[BIDI_MAX];
+    static unsigned char fonts[BIDI_MAX];
+    static struct { short start, end; } runs[BIDI_MAX];
+    int n = 0, count = 0;
+    unsigned int cp;
+
+    while (n < BIDI_MAX) {
+        int which = next_char(&s, reader, &cp);
+        if (which == FONT_NONE) break;
+        text[n] = cp;
+        fonts[n++] = (unsigned char)which;
+    }
+    if (!n) return;
+    FriBidiParType base = FRIBIDI_PAR_ON;
+    fribidi_get_bidi_types(text, n, types);
+    fribidi_get_bracket_types(text, n, types, brackets);
+    int top = fribidi_get_par_embedding_levels_ex(types, brackets, n, &base, levels) - 1;
+    if (top < 0) memset(levels, 0, sizeof(levels));
+
+    for (int i = 0; i < n; ++i) {
+        if (!i || levels[i] != levels[i - 1] || fonts[i] != fonts[i - 1]) {
+            runs[count++].start = (short)i;
+        }
+        runs[count - 1].end = (short)(i + 1);
+    }
+    for (int level = top; level > 0; --level) {
+        for (int i = 0; i < count; ++i) {
+            int j = i;
+            while (j < count && levels[runs[j].start] >= level) ++j;
+            for (int a = i, b = j - 1; a < b; ++a, --b) {
+                short start = runs[a].start, end = runs[a].end;
+                runs[a] = runs[b];
+                runs[b].start = start;
+                runs[b].end = end;
+            }
+            if (j > i) i = j - 1;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        int start = runs[i].start, end = runs[i].end;
+        int rtl = levels[start] & 1, font = fonts[start];
+        pen_flush(pen);
+        for (int k = 0; k < end - start; ++k) {
+            /* the layout of these scripts turns the letters around itself */
+            if (!rtl || font >= FONT_SHAPED) {
+                pen_put(pen, font, rtl, text[start + k]);
+            } else {
+                FriBidiChar mirrored = text[end - 1 - k];
+                fribidi_get_mirror_char(mirrored, &mirrored);
+                pen_put(pen, font, rtl, mirrored);
+            }
+        }
+    }
+}
+
 static int draw_runs(int draw, float x, float y, unsigned int color,
                      float scale, const char *s)
 {
     if (!s || !s[0]) return 0;
-    unsigned int size = size_index(scale);
-    float cur = x;
-    char run[256];
-    unsigned int len = 0, cp;
-    int current = FONT_BUNDLED, joined = 0, chinese = is_chinese(s);
+    Reader reader = { FONT_BUNDLED, 0, is_chinese(s) };
+    Pen pen;
+    pen.draw = draw;
+    pen.x = x;
+    pen.y = y;
+    pen.color = color;
+    pen.size = size_index(scale);
+    pen.len = 0;
+    pen.font = FONT_BUNDLED;
+    pen.rtl = 0;
 
-    while (*s) {
-        s += utf8_next(s, &cp);
-        int joiner = cp == 0x200D;
-        int which = font_for(&cp, chinese);
-        /* of several emoji joined into one, the first has to do */
-        int leave_out = which == FONT_NONE || (joined && which == FONT_EMOJI);
-        if (joiner || which != FONT_NONE) joined = joiner;
-        if (leave_out) continue;
+    if (is_right_to_left(s)) {
+        draw_bidi(&pen, &reader, s);
+    } else {
+        unsigned int cp;
+        int which;
+        while ((which = next_char(&s, &reader, &cp)) != FONT_NONE) pen_put(&pen, which, 0, cp);
+    }
+    pen_flush(&pen);
+    return (int)(pen.x - x);
+}
 
-        if (len && (which != current || len + 4 > sizeof(run))) {
-            run[len] = '\0';
-            cur += (float)draw_run(draw, current, cur, y, color, size, run);
-            len = 0;
-        }
-        current = which;
-        len += put_utf8(run + len, cp);
-        if (which != FONT_BUNDLED && !(s_system[which].seen[cp / 32] >> (cp % 32) & 1)) {
-            s_system[which].seen[cp / 32] |= 1u << (cp % 32);
-            ++s_system[which].glyphs;
-        }
-    }
-    if (len) {
-        run[len] = '\0';
-        cur += (float)draw_run(draw, current, cur, y, color, size, run);
-    }
-    return (int)(cur - x);
+/* The library's projection, which every one of its draw calls uses. */
+extern float _vita2d_ortho_matrix[16];
+
+void text_begin_portrait(int clockwise)
+{
+    float *m = _vita2d_ortho_matrix;
+    float sx = 2.0f / 960.0f, sy = -2.0f / 544.0f;
+    m[0] = m[5] = 0.0f;
+    m[4] = clockwise ? -sx : sx;
+    m[12] = clockwise ? 1.0f : -1.0f;
+    m[1] = clockwise ? sy : -sy;
+    m[13] = clockwise ? 1.0f : -1.0f;
+}
+
+void text_end_portrait(void)
+{
+    float *m = _vita2d_ortho_matrix;
+    m[0] = 2.0f / 960.0f;
+    m[5] = -2.0f / 544.0f;
+    m[4] = m[1] = 0.0f;
+    m[12] = -1.0f;
+    m[13] = 1.0f;
 }
 
 void text_draw(float x, float y, unsigned int color, float scale, const char *s)

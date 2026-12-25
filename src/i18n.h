@@ -45,9 +45,6 @@ typedef enum {
     STR_SET_QUALITY,
     STR_SET_AUTOPLAY,
     STR_SET_LANGUAGE,
-    STR_SET_THEME,
-    STR_SET_THEME_DARK,
-    STR_SET_ACCOUNT,
     STR_SET_ACCOUNT_CONNECTED,
     STR_SET_ACCOUNT_SIGNIN,
     STR_SET_SAVED_AUTO,
@@ -58,7 +55,6 @@ typedef enum {
     STR_STATUS_AUTOPLAY_ON,
     STR_STATUS_AUTOPLAY_OFF,
     STR_STATUS_LANG_UPD,
-    STR_STATUS_DARK_ONLY,
 
     /* Estados vacios y mensajes generales */
     STR_SUBS_EMPTY_TITLE,
@@ -228,6 +224,13 @@ typedef enum {
     STR_STATUS_REGION_UPD,
     STR_SET_REAR_TOUCH,
     STR_SET_LEFT_HANDED,
+    STR_SET_CAT_PLAYBACK,
+    STR_SET_CAT_REGION,
+    STR_SET_CAT_ACCOUNT,
+    STR_SET_CAT_CONTROLS,
+    STR_SET_CLOCK,
+    STR_SET_CLOCK_24,
+    STR_SET_CLOCK_12,
     STR_PLAYER_RESUMED_AT,
     STR_PLAYER_WAIT,
     STR_PLAYER_NOT_LOADED_YET,
@@ -251,6 +254,8 @@ typedef enum {
 void i18n_init(void);
 /* 1 when the console confirms with O instead of X (Japanese consoles). */
 int i18n_enter_is_circle(void);
+/* The console is set to show the time in 24 hours. */
+int i18n_clock_is_24h(void);
 I18nLang i18n_get_lang(void);
 I18nLang i18n_get_system_lang(void);
 int i18n_is_auto(void);

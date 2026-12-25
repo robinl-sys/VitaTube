@@ -20,6 +20,7 @@ static unsigned int max_quality = 720;
 static int autoplay_enabled = 1;
 static int left_handed = 0;
 static int rear_touch_enabled = 1;
+static int clock_24h = -1;       /* -1: as the console is set */
 
 #define MAX_LOCAL_SUBS 32
 #define MAX_LOCAL_RATINGS 64
@@ -428,6 +429,11 @@ static void load_config(void)
             int l = 0;
             if (sscanf(line + 12, "%d", &l) == 1) {
                 left_handed = (l != 0);
+            }
+        } else if (strncmp(line, "clock=", 6) == 0) {
+            int hours = 0;
+            if (sscanf(line + 6, "%d", &hours) == 1 && (hours == 12 || hours == 24)) {
+                clock_24h = hours == 24;
             }
         } else if (strncmp(line, "rear_touch=", 11) == 0) {
             int r = 1;
@@ -1287,6 +1293,16 @@ void youtube_toggle_rear_touch(void)
     rear_touch_enabled = !rear_touch_enabled;
 }
 
+int youtube_clock_24h(void)
+{
+    return clock_24h < 0 ? i18n_clock_is_24h() : clock_24h;
+}
+
+void youtube_toggle_clock(void)
+{
+    clock_24h = !youtube_clock_24h();
+}
+
 int youtube_left_handed(void)
 {
     return left_handed;
@@ -1317,6 +1333,7 @@ void youtube_save_config(void)
     fprintf(file, "autoplay=%d\n", autoplay_enabled ? 1 : 0);
     fprintf(file, "rear_touch=%d\n", rear_touch_enabled);
     fprintf(file, "left_handed=%d\n", left_handed);
+    if (clock_24h >= 0) fprintf(file, "clock=%d\n", clock_24h ? 24 : 12);
     fprintf(file, "lang=%s\n", i18n_get_mode_code());
     fclose(file);
     vt_log(VT_LOG_INFO, "[Config] Guardado quality=%up autoplay=%d lang=%s",

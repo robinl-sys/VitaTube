@@ -181,6 +181,8 @@ void youtube_cycle_quality(void);
 int youtube_autoplay(void);
 void youtube_toggle_autoplay(void);
 int youtube_rear_touch(void);
+int youtube_clock_24h(void);
+void youtube_toggle_clock(void);
 int youtube_left_handed(void);
 void youtube_toggle_left_handed(void);
 /* Suggestions that came with the last youtube_get_comments() call. */

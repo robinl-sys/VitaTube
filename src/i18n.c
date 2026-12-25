@@ -11,6 +11,7 @@ static I18nLang s_sys_lang = I18N_LANG_EN;
 static I18nLang s_active_lang = I18N_LANG_EN;
 static int s_auto_mode = 1;
 static int s_enter_is_circle = 0;
+static int s_clock_is_24h = 1;
 
 static const char * const s_lang_codes[I18N_LANG_COUNT] = {
     "es", "en", "pt", "fr", "de", "it", "ru", "ja"
@@ -58,9 +59,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Calidad de video",
         [STR_SET_AUTOPLAY]            = "Reproducir automaticamente",
         [STR_SET_LANGUAGE]            = "Idioma",
-        [STR_SET_THEME]               = "Tema",
-        [STR_SET_THEME_DARK]          = "Oscuro",
-        [STR_SET_ACCOUNT]             = "Cuenta de Google OAuth 2.0",
         [STR_SET_ACCOUNT_CONNECTED]   = "Conectada",
         [STR_SET_ACCOUNT_SIGNIN]      = "Iniciar sesion",
         [STR_SET_SAVED_AUTO]          = "Configuracion guardada automaticamente",
@@ -71,7 +69,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Autoplay activado",
         [STR_STATUS_AUTOPLAY_OFF]     = "Autoplay desactivado",
         [STR_STATUS_LANG_UPD]         = "Idioma actualizado",
-        [STR_STATUS_DARK_ONLY]        = "Solo tema oscuro disponible",
 
         [STR_SUBS_EMPTY_TITLE]        = "Aun no tienes suscripciones ni sesion iniciada",
         [STR_SUBS_EMPTY_SUB]          = "Suscribete en Shorts o presiona [X] para vincular cuenta",
@@ -233,6 +230,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Región actualizada",
         [STR_SET_REAR_TOUCH]            = "Panel tactil trasero",
         [STR_SET_LEFT_HANDED]           = "Modo para zurdos",
+        [STR_SET_CAT_PLAYBACK]          = "Reproducción",
+        [STR_SET_CAT_REGION]            = "Región e idioma",
+        [STR_SET_CAT_ACCOUNT]           = "Cuenta",
+        [STR_SET_CAT_CONTROLS]          = "Controles",
+        [STR_SET_CLOCK]                 = "Formato de hora",
+        [STR_SET_CLOCK_24]              = "24 horas",
+        [STR_SET_CLOCK_12]              = "12 horas",
         [STR_PLAYER_RESUMED_AT]         = "Continuando desde",
         [STR_PLAYER_WAIT]               = "Espera a que inicie el video...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Esa parte aún se está descargando",
@@ -280,9 +284,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Video quality",
         [STR_SET_AUTOPLAY]            = "Autoplay",
         [STR_SET_LANGUAGE]            = "Language",
-        [STR_SET_THEME]               = "Theme",
-        [STR_SET_THEME_DARK]          = "Dark",
-        [STR_SET_ACCOUNT]             = "Google OAuth 2.0 Account",
         [STR_SET_ACCOUNT_CONNECTED]   = "Connected",
         [STR_SET_ACCOUNT_SIGNIN]      = "Sign in",
         [STR_SET_SAVED_AUTO]          = "Settings are saved automatically",
@@ -293,7 +294,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Autoplay enabled",
         [STR_STATUS_AUTOPLAY_OFF]     = "Autoplay disabled",
         [STR_STATUS_LANG_UPD]         = "Language updated",
-        [STR_STATUS_DARK_ONLY]        = "Only dark theme available",
 
         [STR_SUBS_EMPTY_TITLE]        = "No subscriptions or active session yet",
         [STR_SUBS_EMPTY_SUB]          = "Subscribe on Shorts or press [X] to link account",
@@ -455,6 +455,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Region updated",
         [STR_SET_REAR_TOUCH]            = "Rear touch pad",
         [STR_SET_LEFT_HANDED]           = "Left-handed player mode",
+        [STR_SET_CAT_PLAYBACK]          = "Playback",
+        [STR_SET_CAT_REGION]            = "Region & language",
+        [STR_SET_CAT_ACCOUNT]           = "Account",
+        [STR_SET_CAT_CONTROLS]          = "Controls",
+        [STR_SET_CLOCK]                 = "Time format",
+        [STR_SET_CLOCK_24]              = "24-hour",
+        [STR_SET_CLOCK_12]              = "12-hour",
         [STR_PLAYER_RESUMED_AT]         = "Resumed at",
         [STR_PLAYER_WAIT]               = "Wait for the video to start...",
         [STR_PLAYER_NOT_LOADED_YET]     = "That part is still downloading",
@@ -502,9 +509,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Qualidade de video",
         [STR_SET_AUTOPLAY]            = "Reproducao automatica",
         [STR_SET_LANGUAGE]            = "Idioma",
-        [STR_SET_THEME]               = "Tema",
-        [STR_SET_THEME_DARK]          = "Escuro",
-        [STR_SET_ACCOUNT]             = "Conta Google OAuth 2.0",
         [STR_SET_ACCOUNT_CONNECTED]   = "Conectada",
         [STR_SET_ACCOUNT_SIGNIN]      = "Entrar",
         [STR_SET_SAVED_AUTO]          = "Configuracoes salvas automaticamente",
@@ -515,7 +519,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Autoplay ativado",
         [STR_STATUS_AUTOPLAY_OFF]     = "Autoplay desativado",
         [STR_STATUS_LANG_UPD]         = "Idioma atualizado",
-        [STR_STATUS_DARK_ONLY]        = "Apenas tema escuro disponivel",
 
         [STR_SUBS_EMPTY_TITLE]        = "Nenhuma inscricao ou sessao iniciada",
         [STR_SUBS_EMPTY_SUB]          = "Inscreva-se ou pressione [X] para vincular conta",
@@ -677,6 +680,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Região atualizada",
         [STR_SET_REAR_TOUCH]            = "Painel traseiro",
         [STR_SET_LEFT_HANDED]           = "Player para canhotos",
+        [STR_SET_CAT_PLAYBACK]          = "Reprodução",
+        [STR_SET_CAT_REGION]            = "Região e idioma",
+        [STR_SET_CAT_ACCOUNT]           = "Conta",
+        [STR_SET_CAT_CONTROLS]          = "Controles",
+        [STR_SET_CLOCK]                 = "Formato da hora",
+        [STR_SET_CLOCK_24]              = "24 horas",
+        [STR_SET_CLOCK_12]              = "12 horas",
         [STR_PLAYER_RESUMED_AT]         = "Retomando em",
         [STR_PLAYER_WAIT]               = "Aguarde o vídeo começar...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Essa parte ainda está sendo baixada",
@@ -724,9 +734,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Qualite video",
         [STR_SET_AUTOPLAY]            = "Lecture automatique",
         [STR_SET_LANGUAGE]            = "Langue",
-        [STR_SET_THEME]               = "Theme",
-        [STR_SET_THEME_DARK]          = "Sombre",
-        [STR_SET_ACCOUNT]             = "Compte Google OAuth 2.0",
         [STR_SET_ACCOUNT_CONNECTED]   = "Connecte",
         [STR_SET_ACCOUNT_SIGNIN]      = "Connexion",
         [STR_SET_SAVED_AUTO]          = "Parametres enregistres automatiquement",
@@ -737,7 +744,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Lecture auto activee",
         [STR_STATUS_AUTOPLAY_OFF]     = "Lecture auto desactivee",
         [STR_STATUS_LANG_UPD]         = "Langue mise a jour",
-        [STR_STATUS_DARK_ONLY]        = "Theme sombre uniquement",
 
         [STR_SUBS_EMPTY_TITLE]        = "Aucun abonnement ni compte connecte",
         [STR_SUBS_EMPTY_SUB]          = "Abonnez-vous ou appuyez sur [X] pour lier",
@@ -899,6 +905,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Région mise à jour",
         [STR_SET_REAR_TOUCH]            = "Pave tactile arriere",
         [STR_SET_LEFT_HANDED]           = "Lecteur pour gaucher",
+        [STR_SET_CAT_PLAYBACK]          = "Lecture",
+        [STR_SET_CAT_REGION]            = "Région et langue",
+        [STR_SET_CAT_ACCOUNT]           = "Compte",
+        [STR_SET_CAT_CONTROLS]          = "Commandes",
+        [STR_SET_CLOCK]                 = "Format de l'heure",
+        [STR_SET_CLOCK_24]              = "24 heures",
+        [STR_SET_CLOCK_12]              = "12 heures",
         [STR_PLAYER_RESUMED_AT]         = "Reprise à",
         [STR_PLAYER_WAIT]               = "Attendez le début de la vidéo...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Cette partie est encore en téléchargement",
@@ -946,9 +959,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Videoqualität",
         [STR_SET_AUTOPLAY]            = "Autoplay",
         [STR_SET_LANGUAGE]            = "Sprache",
-        [STR_SET_THEME]               = "Design",
-        [STR_SET_THEME_DARK]          = "Dunkel",
-        [STR_SET_ACCOUNT]             = "Google OAuth 2.0 Konto",
         [STR_SET_ACCOUNT_CONNECTED]   = "Verbunden",
         [STR_SET_ACCOUNT_SIGNIN]      = "Anmelden",
         [STR_SET_SAVED_AUTO]          = "Einstellungen werden automatisch gespeichert",
@@ -959,7 +969,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Autoplay aktiviert",
         [STR_STATUS_AUTOPLAY_OFF]     = "Autoplay deaktiviert",
         [STR_STATUS_LANG_UPD]         = "Sprache aktualisiert",
-        [STR_STATUS_DARK_ONLY]        = "Nur dunkles Design verfügbar",
 
         [STR_SUBS_EMPTY_TITLE]        = "Keine Abos oder aktive Anmeldung",
         [STR_SUBS_EMPTY_SUB]          = "Abonniere Kanäle oder drücke [X] zum Anmelden",
@@ -1121,6 +1130,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Region geändert",
         [STR_SET_REAR_TOUCH]            = "Hinteres Touchpad",
         [STR_SET_LEFT_HANDED]           = "Linkshänder-Player",
+        [STR_SET_CAT_PLAYBACK]          = "Wiedergabe",
+        [STR_SET_CAT_REGION]            = "Region & Sprache",
+        [STR_SET_CAT_ACCOUNT]           = "Konto",
+        [STR_SET_CAT_CONTROLS]          = "Steuerung",
+        [STR_SET_CLOCK]                 = "Uhrzeitformat",
+        [STR_SET_CLOCK_24]              = "24 Stunden",
+        [STR_SET_CLOCK_12]              = "12 Stunden",
         [STR_PLAYER_RESUMED_AT]         = "Fortgesetzt bei",
         [STR_PLAYER_WAIT]               = "Warte, bis das Video startet...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Dieser Teil wird noch geladen",
@@ -1168,9 +1184,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Qualita video",
         [STR_SET_AUTOPLAY]            = "Riproduzione automatica",
         [STR_SET_LANGUAGE]            = "Lingua",
-        [STR_SET_THEME]               = "Tema",
-        [STR_SET_THEME_DARK]          = "Scuro",
-        [STR_SET_ACCOUNT]             = "Account Google OAuth 2.0",
         [STR_SET_ACCOUNT_CONNECTED]   = "Connesso",
         [STR_SET_ACCOUNT_SIGNIN]      = "Accedi",
         [STR_SET_SAVED_AUTO]          = "Impostazioni salvate automaticamente",
@@ -1181,7 +1194,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Autoplay attivo",
         [STR_STATUS_AUTOPLAY_OFF]     = "Autoplay disattivato",
         [STR_STATUS_LANG_UPD]         = "Lingua aggiornata",
-        [STR_STATUS_DARK_ONLY]        = "Solo tema scuro disponibile",
 
         [STR_SUBS_EMPTY_TITLE]        = "Nessuna iscrizione o sessione attiva",
         [STR_SUBS_EMPTY_SUB]          = "Iscriviti o premi [X] per collegare l'account",
@@ -1343,6 +1355,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Regione aggiornata",
         [STR_SET_REAR_TOUCH]            = "Touchpad posteriore",
         [STR_SET_LEFT_HANDED]           = "Player per mancini",
+        [STR_SET_CAT_PLAYBACK]          = "Riproduzione",
+        [STR_SET_CAT_REGION]            = "Regione e lingua",
+        [STR_SET_CAT_ACCOUNT]           = "Account",
+        [STR_SET_CAT_CONTROLS]          = "Comandi",
+        [STR_SET_CLOCK]                 = "Formato dell'ora",
+        [STR_SET_CLOCK_24]              = "24 ore",
+        [STR_SET_CLOCK_12]              = "12 ore",
         [STR_PLAYER_RESUMED_AT]         = "Ripreso da",
         [STR_PLAYER_WAIT]               = "Attendi l'avvio del video...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Questa parte è ancora in download",
@@ -1390,9 +1409,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "Качество видео",
         [STR_SET_AUTOPLAY]            = "Автовоспроизведение",
         [STR_SET_LANGUAGE]            = "Язык",
-        [STR_SET_THEME]               = "Тема",
-        [STR_SET_THEME_DARK]          = "Темная",
-        [STR_SET_ACCOUNT]             = "Аккаунт Google OAuth 2.0",
         [STR_SET_ACCOUNT_CONNECTED]   = "Подключен",
         [STR_SET_ACCOUNT_SIGNIN]      = "Войти",
         [STR_SET_SAVED_AUTO]          = "Настройки сохраняются автоматически",
@@ -1403,7 +1419,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "Автовоспроизведение вкл.",
         [STR_STATUS_AUTOPLAY_OFF]     = "Автовоспроизведение выкл.",
         [STR_STATUS_LANG_UPD]         = "Язык обновлен",
-        [STR_STATUS_DARK_ONLY]        = "Доступна только темная тема",
 
         [STR_SUBS_EMPTY_TITLE]        = "Нет подписок или активного входа",
         [STR_SUBS_EMPTY_SUB]          = "Подпишитесь или нажмите [X] для входа",
@@ -1565,6 +1580,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "Регион изменён",
         [STR_SET_REAR_TOUCH]            = "Задняя сенсорная панель",
         [STR_SET_LEFT_HANDED]           = "Плеер для левшей",
+        [STR_SET_CAT_PLAYBACK]          = "Воспроизведение",
+        [STR_SET_CAT_REGION]            = "Регион и язык",
+        [STR_SET_CAT_ACCOUNT]           = "Аккаунт",
+        [STR_SET_CAT_CONTROLS]          = "Управление",
+        [STR_SET_CLOCK]                 = "Формат времени",
+        [STR_SET_CLOCK_24]              = "24 часа",
+        [STR_SET_CLOCK_12]              = "12 часов",
         [STR_PLAYER_RESUMED_AT]         = "Продолжение с",
         [STR_PLAYER_WAIT]               = "Дождитесь начала видео...",
         [STR_PLAYER_NOT_LOADED_YET]     = "Эта часть ещё загружается",
@@ -1612,9 +1634,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_QUALITY]             = "画質",
         [STR_SET_AUTOPLAY]            = "自動再生",
         [STR_SET_LANGUAGE]            = "言語",
-        [STR_SET_THEME]               = "テーマ",
-        [STR_SET_THEME_DARK]          = "ダーク",
-        [STR_SET_ACCOUNT]             = "Google OAuth 2.0 アカウント",
         [STR_SET_ACCOUNT_CONNECTED]   = "接続済み",
         [STR_SET_ACCOUNT_SIGNIN]      = "ログイン",
         [STR_SET_SAVED_AUTO]          = "設定は自動で保存されます",
@@ -1625,7 +1644,6 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_AUTOPLAY_ON]      = "自動再生オン",
         [STR_STATUS_AUTOPLAY_OFF]     = "自動再生オフ",
         [STR_STATUS_LANG_UPD]         = "言語を更新しました",
-        [STR_STATUS_DARK_ONLY]        = "ダークテーマのみ対応",
 
         [STR_SUBS_EMPTY_TITLE]        = "登録チャンネルまたはログインがありません",
         [STR_SUBS_EMPTY_SUB]          = "登録するかXボタンでアカウント連携してください",
@@ -1787,6 +1805,13 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_STATUS_REGION_UPD]         = "地域を変更しました",
         [STR_SET_REAR_TOUCH]            = "背面タッチパッド",
         [STR_SET_LEFT_HANDED]           = "左利き用プレーヤー",
+        [STR_SET_CAT_PLAYBACK]          = "再生",
+        [STR_SET_CAT_REGION]            = "地域と言語",
+        [STR_SET_CAT_ACCOUNT]           = "アカウント",
+        [STR_SET_CAT_CONTROLS]          = "操作",
+        [STR_SET_CLOCK]                 = "時刻の表示",
+        [STR_SET_CLOCK_24]              = "24時間",
+        [STR_SET_CLOCK_12]              = "12時間",
         [STR_PLAYER_RESUMED_AT]         = "続きから再生",
         [STR_PLAYER_WAIT]               = "再生開始までお待ちください...",
         [STR_PLAYER_NOT_LOADED_YET]     = "この部分はまだ読み込み中です",
@@ -1845,6 +1870,10 @@ void i18n_init(void)
     if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &enter) >= 0) {
         s_enter_is_circle = enter == SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
     }
+    int clock = SCE_SYSTEM_PARAM_TIME_FORMAT_24HR;
+    if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_TIME_FORMAT, &clock) >= 0) {
+        s_clock_is_24h = clock != SCE_SYSTEM_PARAM_TIME_FORMAT_12HR;
+    }
     if (init_ret >= 0) {
         sceAppUtilShutdown();
     }
@@ -1860,6 +1889,11 @@ void i18n_init(void)
 int i18n_enter_is_circle(void)
 {
     return s_enter_is_circle;
+}
+
+int i18n_clock_is_24h(void)
+{
+    return s_clock_is_24h;
 }
 
 I18nLang i18n_get_lang(void)
