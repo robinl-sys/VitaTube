@@ -85,6 +85,7 @@ target_link_libraries(${PROJECT_NAME}
     SceAppMgr_stub
     SceAppUtil_stub
     ScePgf_stub
+    ScePvf_stub
     SceCommonDialog_stub
     SceDisplay_stub
     SceCtrl_stub
@@ -115,6 +116,8 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     FILE assets/icon0.png sce_sys/icon0.png
     FILE assets/fonts/NotoSans-Medium.ttf assets/fonts/NotoSans-Medium.ttf
     FILE assets/fonts/NotoSans-LICENSE.txt assets/fonts/NotoSans-LICENSE.txt
+    FILE assets/fonts/NotoEmoji-VitaTube.ttf assets/fonts/NotoEmoji-VitaTube.ttf
+    FILE assets/fonts/NotoEmoji-LICENSE.txt assets/fonts/NotoEmoji-LICENSE.txt
     FILE assets/certs/google-roots.pem assets/certs/google-roots.pem
     FILE assets/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
     FILE assets/livearea/contents/startup.png sce_sys/livearea/contents/startup.png

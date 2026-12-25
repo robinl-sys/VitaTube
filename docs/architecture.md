@@ -36,7 +36,7 @@ vita2d interface (src/ui/)
 | `src/auth/auth.c` | Google sign-in and token storage |
 | `src/innertube/innertube.c` | InnerTube client |
 | `src/ui/home.c` | Screens, touch and button handling, Shorts and player interface |
-| `src/ui/text.c` | Text rendering |
+| `src/ui/text.c` | Text rendering: Noto Sans and Noto Emoji from `assets/fonts` (the emoji font is a cut-down copy with U+1F000 to U+1FAFF moved to U+E000), Japanese, Korean and Chinese from the system fonts |
 | `src/ui/names.c` | Alphabetical order of channel names |
 | `src/youtube/youtube.c` | Settings, catalogue, subscriptions, ratings, streams and thumbnail cache |
 | `src/youtube/account.c` | The signed-in account: subscriptions, likes, "Watch later", name and picture |

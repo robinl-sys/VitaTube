@@ -4,9 +4,12 @@
 #include <vita2d.h>
 
 /* UI text. TrueType rendered at its native pixel size (the system PGF bitmap
- * font is unreadable when scaled down). `scale` keeps the old PGF-style unit;
+ * font is unreadable when scaled down); Japanese, Korean and Chinese come from
+ * the console's own fonts, emoji from a second bundled one. `scale` keeps the old PGF-style unit;
  * text_px() maps it to a pixel size. y is the baseline. */
-void text_init(vita2d_pgf *fallback);
+void text_init(void);
+/* Once per frame, before drawing starts: loads fonts that are needed. */
+void text_update(void);
 void text_shutdown(void);
 int text_px(float scale);
 void text_draw(float x, float y, unsigned int color, float scale, const char *s);

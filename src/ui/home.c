@@ -58,7 +58,6 @@
 #define FEED_FETCH_CAPACITY 24
 #define THUMBNAIL_BUFFER_SIZE 131072
 
-static vita2d_pgf *font;
 
 typedef enum BtnIconId {
     BTN_ICON_CROSS = 0,
@@ -3915,77 +3914,6 @@ static void shorten_title(const char *source, char *target,
     target[max_len + 3] = 0;
 }
 
-static void draw_title_with_emojis(float x, float y, unsigned int color, float scale, const char *text)
-{
-    if (!text || !text[0]) return;
-
-    float cur_x = x;
-    char buffer[128];
-    unsigned int buf_len = 0;
-    const unsigned char *p = (const unsigned char *)text;
-
-    while (*p) {
-        if (*p >= 0xF0 && *p <= 0xF4 && *(p + 1) && *(p + 2) && *(p + 3)) {
-            unsigned int codepoint = (((unsigned int)(p[0] & 0x07)) << 18) |
-                                     (((unsigned int)(p[1] & 0x3F)) << 12) |
-                                     (((unsigned int)(p[2] & 0x3F)) << 6) |
-                                     ((unsigned int)(p[3] & 0x3F));
-            if (buf_len > 0) {
-                buffer[buf_len] = 0;
-                text_draw(cur_x, y, color, scale, buffer);
-                cur_x += (float)text_width(scale, buffer);
-                buf_len = 0;
-            }
-
-            p += 4;
-
-            if (codepoint == 0x1F3AE) {
-                /* 🎮 Control morado de videojuegos (estilo YouTube TV) */
-                float w = 17.0f * (scale / 0.60f);
-                float h = 11.5f * (scale / 0.60f);
-                float ey = y - 10.5f * (scale / 0.60f);
-                draw_rounded_rectangle(cur_x, ey, w, h, 3.5f, RGBA8(142, 68, 173, 255));
-                vita2d_draw_rectangle(cur_x + 2.0f, ey - 1.0f, 3.0f, 1.0f, RGBA8(115, 50, 140, 255));
-                vita2d_draw_rectangle(cur_x + w - 5.0f, ey - 1.0f, 3.0f, 1.0f, RGBA8(115, 50, 140, 255));
-                vita2d_draw_rectangle(cur_x + 3.0f, ey + 4.0f, 5.0f, 2.0f, RGBA8(255, 255, 255, 255));
-                vita2d_draw_rectangle(cur_x + 4.5f, ey + 2.5f, 2.0f, 5.0f, RGBA8(255, 255, 255, 255));
-                vita2d_draw_fill_circle(cur_x + w - 4.5f, ey + 3.5f, 0.9f, RGBA8(255, 255, 255, 255));
-                vita2d_draw_fill_circle(cur_x + w - 2.5f, ey + 5.5f, 0.9f, RGBA8(255, 255, 255, 255));
-                vita2d_draw_fill_circle(cur_x + w - 6.5f, ey + 5.5f, 0.9f, RGBA8(255, 255, 255, 255));
-                vita2d_draw_fill_circle(cur_x + w - 4.5f, ey + 7.5f, 0.9f, RGBA8(255, 255, 255, 255));
-                cur_x += w + 4.0f;
-            } else if (codepoint == 0x1F534) {
-                /* 🔴 Circulo rojo directo */
-                float r = 5.0f * (scale / 0.60f);
-                vita2d_draw_fill_circle(cur_x + r, y - 5.0f, r, RGBA8(235, 30, 40, 255));
-                cur_x += r * 2.0f + 4.0f;
-            } else if (codepoint == 0x1F525) {
-                /* 🔥 Fuego */
-                draw_rounded_rectangle(cur_x + 1.0f, y - 10.0f, 9.0f, 10.0f, 3.0f, RGBA8(255, 100, 0, 255));
-                vita2d_draw_fill_circle(cur_x + 5.5f, y - 4.0f, 2.5f, RGBA8(255, 220, 0, 255));
-                cur_x += 13.0f;
-            } else if (codepoint == 0x1F3C6 || codepoint == 0x1F31F) {
-                /* 🏆 Trofeo / Estrella */
-                draw_rounded_rectangle(cur_x + 1.0f, y - 10.0f, 9.0f, 10.0f, 2.0f, RGBA8(255, 200, 0, 255));
-                cur_x += 13.0f;
-            } else {
-                draw_rounded_rectangle(cur_x, y - 9.0f, 10.0f, 9.0f, 2.0f, RGBA8(120, 140, 200, 255));
-                cur_x += 14.0f;
-            }
-        } else {
-            if (buf_len + 1 < sizeof(buffer)) {
-                buffer[buf_len++] = (char)*p;
-            }
-            p++;
-        }
-    }
-
-    if (buf_len > 0) {
-        buffer[buf_len] = 0;
-        text_draw(cur_x, y, color, scale, buffer);
-    }
-}
-
 static void format_duration(unsigned int seconds, char *output,
                             unsigned int output_size)
 {
@@ -4204,14 +4132,14 @@ static void draw_home_shorts_shelf(void)
             text_fit(0.58f, rem, sw - 4.0f, l2, sizeof(l2));
         }
 
-        draw_title_with_emojis(sx + 2.0f, sy + sh + 20.0f, RGBA8(255, 255, 255, 255),
+        draw_text(sx + 2.0f, sy + sh + 20.0f, RGBA8(255, 255, 255, 255),
                                0.58f, l1);
         /* Icono 3 puntos de cada tarjeta Short */
         draw_ui_icon(UI_ICON_TRES_PUNTOS, sx + sw - 5.0f, sy + sh + 14.0f, 14.0f, RGBA8(190, 190, 190, 255));
 
         float v_y = sy + sh + 42.0f;
         if (l2[0] != '\0') {
-            draw_title_with_emojis(sx + 2.0f, v_y, RGBA8(255, 255, 255, 255), 0.58f, l2);
+            draw_text(sx + 2.0f, v_y, RGBA8(255, 255, 255, 255), 0.58f, l2);
             v_y += 21.0f;
         }
 
@@ -4262,7 +4190,7 @@ static void draw_playlist_card(const YoutubeVideo *playlist, vita2d_texture *cov
     }
     char title[128];
     text_fit(0.66f, playlist->title, w - 8.0f, title, sizeof(title));
-    draw_title_with_emojis(x + 2.0f, y + h + 24.0f, RGBA8(255, 255, 255, 255), 0.66f, title);
+    draw_text(x + 2.0f, y + h + 24.0f, RGBA8(255, 255, 255, 255), 0.66f, title);
 }
 
 static void draw_card(unsigned int row, unsigned int column)
@@ -4341,7 +4269,7 @@ static void draw_card(unsigned int row, unsigned int column)
         text_fit(name_scale, card_video->title[0] ? card_video->title : i18n_str(STR_CHANNEL),
                  small ? CHANNEL_PITCH_X - 20.0f : card_w - 20.0f, ch_name, sizeof(ch_name));
         float nw = (float)text_width(name_scale, ch_name);
-        draw_title_with_emojis(cx - nw * 0.5f, name_y, RGBA8(255, 255, 255, 255), name_scale, ch_name);
+        draw_text(cx - nw * 0.5f, name_y, RGBA8(255, 255, 255, 255), name_scale, ch_name);
 
         if (card_video->channel[0]) {
             char ch_h[36];
@@ -4456,7 +4384,7 @@ static void draw_card(unsigned int row, unsigned int column)
 
     text_fit(0.66f, title, card_w - 8.0f, visible_title, sizeof(visible_title));
     float title_y = y + card_h + 24.0f;
-    draw_title_with_emojis(x + 2.0f, title_y, RGBA8(255, 255, 255, 255),
+    draw_text(x + 2.0f, title_y, RGBA8(255, 255, 255, 255),
                            0.66f, visible_title);
 
     text_fit(0.54f, metadata, card_w - 4.0f, visible_metadata, sizeof(visible_metadata));
@@ -4552,7 +4480,7 @@ static void draw_account_view(void)
         account_name(name, sizeof(name));
         text_fit(1.10f, name, ACCOUNT_W - 60.0f, fitted, sizeof(fitted));
         draw_account_picture(ACCOUNT_CX, 214.0f, 72.0f, panel);
-        draw_title_with_emojis(ACCOUNT_CX - (float)text_width(1.10f, fitted) * 0.5f, 332.0f,
+        draw_text(ACCOUNT_CX - (float)text_width(1.10f, fitted) * 0.5f, 332.0f,
                                front, 1.10f, fitted);
         draw_account_line(366.0f, RGBA8(120, 230, 145, 255), 0.70f, i18n_str(STR_OAUTH_ACTIVE));
 
@@ -4707,7 +4635,7 @@ static void draw_search_shelf_row(const char *heading, float title_y, int is_wat
         char card_chan[64];
         text_fit(0.62f, raw_title, cw - 6.0f, card_title, sizeof(card_title));
         text_fit(0.50f, raw_chan, cw, card_chan, sizeof(card_chan));
-        draw_title_with_emojis(cx, cy + ch + 18.0f, RGBA8(255, 255, 255, 255), 0.62f, card_title);
+        draw_text(cx, cy + ch + 18.0f, RGBA8(255, 255, 255, 255), 0.62f, card_title);
         draw_text(cx, cy + ch + 36.0f, RGBA8(160, 160, 160, 255), 0.50f, card_chan);
     }
 }
@@ -5115,8 +5043,7 @@ static void switch_to_sidebar_view(unsigned int new_view)
 void home_init(void)
 {
     log_event("home_init");
-    font = vita2d_load_default_pgf();
-    text_init(font);
+    text_init();
     load_button_icons();
     selected_row = 0;
     selected_column = 0;
@@ -6024,6 +5951,7 @@ static void update_list_popup(unsigned int pressed, const SceTouchData *touch)
 
 void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouchData *touch_back)
 {
+    text_update();
     ++anim_tick;
     thumb_decoded_this_frame = 0;
     if (!youtube_rear_touch()) touch_back = NULL;
@@ -8305,7 +8233,7 @@ static int draw_wrapped_lines(float x, float y, float line_h, float max_w, float
             }
         }
 
-        draw_title_with_emojis(x, y + (float)drawn * line_h, color, scale, line);
+        draw_text(x, y + (float)drawn * line_h, color, scale, line);
         drawn++;
     }
     return drawn;
@@ -8352,7 +8280,7 @@ static void draw_channel_popup_card(void)
     char short_nm[36];
     shorten_title(ch_name, short_nm, sizeof(short_nm));
     float nm_w = (float)text_width(0.88f, short_nm);
-    draw_title_with_emojis(mid_x - nm_w * 0.5f, cy + 188.0f, RGBA8(255, 255, 255, 255), 0.88f, short_nm);
+    draw_text(mid_x - nm_w * 0.5f, cy + 188.0f, RGBA8(255, 255, 255, 255), 0.88f, short_nm);
 
     /* Etiqueta (@handle) + suscriptores */
     char handle_disp[64];
@@ -8453,7 +8381,7 @@ static void draw_channel_video_card(const YoutubeVideo *v, vita2d_texture *tex,
 
     char short_t[64];
     fit_title(v->title[0] ? v->title : "Video", short_t, sizeof(short_t), 0.60f, w);
-    draw_title_with_emojis(x, y + h + 20.0f, RGBA8(255, 255, 255, 255), 0.60f, short_t);
+    draw_text(x, y + h + 20.0f, RGBA8(255, 255, 255, 255), 0.60f, short_t);
 
     char sub_meta[64];
     if (v->is_live) {
@@ -8567,7 +8495,7 @@ static void draw_channel_short_card(const YoutubeVideo *v, vita2d_texture *tex,
 
     char st[40];
     fit_title(v->title[0] ? v->title : "Short", st, sizeof(st), 0.52f, w - 4.0f);
-    draw_title_with_emojis(x + 2.0f, y + h + 18.0f, RGBA8(245, 245, 250, 255), 0.52f, st);
+    draw_text(x + 2.0f, y + h + 18.0f, RGBA8(245, 245, 250, 255), 0.52f, st);
     if (v->views > 0) {
         char vs[24];
         format_views(v->views, vs, sizeof(vs));
@@ -8686,7 +8614,7 @@ static void draw_channel_view(void)
 
         char sh_nm[34];
         shorten_title(ch_name, sh_nm, sizeof(sh_nm));
-        draw_title_with_emojis(av_x + 56.0f, av_y + 20.0f, RGBA8(255, 255, 255, 255), 0.84f, sh_nm);
+        draw_text(av_x + 56.0f, av_y + 20.0f, RGBA8(255, 255, 255, 255), 0.84f, sh_nm);
 
         char hline[128];
         if (channel_page.handle[0] && channel_page.subscribers[0]) {
@@ -8763,7 +8691,7 @@ static void draw_channel_view(void)
         char top_ch[32];
         shorten_title(ch_name, top_ch, sizeof(top_ch));
         float tcw = (float)text_width(0.58f, top_ch);
-        draw_title_with_emojis(924.0f - tcw, 34.0f, RGBA8(230, 232, 240, 255), 0.58f, top_ch);
+        draw_text(924.0f - tcw, 34.0f, RGBA8(230, 232, 240, 255), 0.58f, top_ch);
         vita2d_texture *av_tex = channel_avatar_tex ? channel_avatar_tex : player_author_avatar_tex;
         if (av_tex) {
             float tw = (float)vita2d_texture_get_width(av_tex);
@@ -8790,7 +8718,7 @@ static void draw_channel_view(void)
         draw_rounded_rectangle(mx, my, mw, mh, 14.0f, RGBA8(22, 22, 26, 252));
         draw_rounded_outline(mx, my, mw, mh, 14.0f, 2.0f, RGBA8(68, 68, 78, 255));
 
-        draw_title_with_emojis(mx + 22.0f, my + 34.0f, RGBA8(255, 255, 255, 255), 0.72f, ch_name);
+        draw_text(mx + 22.0f, my + 34.0f, RGBA8(255, 255, 255, 255), 0.72f, ch_name);
         draw_text(mx + 22.0f, my + 54.0f, RGBA8(155, 158, 168, 255), 0.48f,
                   p->published[0] ? p->published : i18n_str(STR_POST));
 
@@ -8826,7 +8754,7 @@ static void draw_channel_view(void)
         float mx = 120.0f, my = 80.0f, mw = 720.0f, mh = 380.0f;
         draw_rounded_rectangle(mx, my, mw, mh, 14.0f, RGBA8(22, 22, 26, 252));
         draw_rounded_outline(mx, my, mw, mh, 14.0f, 2.0f, RGBA8(68, 68, 78, 255));
-        draw_title_with_emojis(mx + 24.0f, my + 38.0f, RGBA8(255, 255, 255, 255), 0.80f, ch_name);
+        draw_text(mx + 24.0f, my + 38.0f, RGBA8(255, 255, 255, 255), 0.80f, ch_name);
         draw_wrapped_lines(mx + 24.0f, my + 74.0f, 22.0f, mw - 48.0f, 0.56f,
                            RGBA8(230, 232, 240, 255), channel_page.description, 12, 0);
         draw_hint_right(mx + mw - 16.0f, my + mh - 20.0f, RGBA8(190, 194, 204, 255), 0.52f, i18n_str(STR_CLOSE_BTN));
@@ -9041,7 +8969,7 @@ static void draw_player_screen(void)
     text_fit(0.85f, player_video_title[0] ? player_video_title : i18n_str(STR_PLAYING_VIDEO),
              has_error ? 892.0f : PCTL_W, osd_title, sizeof(osd_title));
     float title_x = has_error ? 34.0f : PCTL_X;
-    draw_title_with_emojis(title_x, 38.0f, RGBA8(255, 255, 255, 255), 0.85f, osd_title);
+    draw_text(title_x, 38.0f, RGBA8(255, 255, 255, 255), 0.85f, osd_title);
 
     char views_str[32];
     format_views(player_video_views, views_str, sizeof(views_str));
@@ -9278,7 +9206,7 @@ static void draw_player_screen(void)
         draw_text(165.0f, 135.0f, RGBA8(255, 255, 255, 255), 0.80f, i18n_str(STR_PLAYER_VIDEO_INFO));
         char sh_title[60];
         shorten_title(player_video_title, sh_title, sizeof(sh_title));
-        draw_title_with_emojis(165.0f, 172.0f, RGBA8(240, 240, 240, 255), 0.68f, sh_title);
+        draw_text(165.0f, 172.0f, RGBA8(240, 240, 240, 255), 0.68f, sh_title);
         if (player_author_avatar_tex) {
             float tw = (float)vita2d_texture_get_width(player_author_avatar_tex);
             float th = (float)vita2d_texture_get_height(player_author_avatar_tex);
@@ -9351,9 +9279,9 @@ static void draw_player_screen(void)
                     while (*r == ' ') r++;
                     shorten_title(r, c_l2, 70);
                 }
-                draw_title_with_emojis(px + 24.0f, cy + 46.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
+                draw_text(px + 24.0f, cy + 46.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
                 if (c_l2[0]) {
-                    draw_title_with_emojis(px + 24.0f, cy + 64.0f, RGBA8(225, 225, 235, 255), 0.50f, c_l2);
+                    draw_text(px + 24.0f, cy + 64.0f, RGBA8(225, 225, 235, 255), 0.50f, c_l2);
                 }
             }
         }
@@ -10328,7 +10256,7 @@ static void draw_shorts_view(void)
         char sh_pill[38];
         shorten_title(ch_pill, sh_pill, sizeof(sh_pill));
         draw_rounded_rectangle(68.0f, 16.0f, 252.0f, 28.0f, 14.0f, RGBA8(28, 28, 34, 235));
-        draw_title_with_emojis(80.0f, 35.0f, RGBA8(225, 228, 238, 255), 0.48f, sh_pill);
+        draw_text(80.0f, 35.0f, RGBA8(225, 228, 238, 255), 0.48f, sh_pill);
         draw_text_with_buttons(68.0f, 60.0f, RGBA8(150, 152, 162, 255), 0.44f, i18n_str(STR_BACK_TO_CHANNEL));
     }
 
@@ -10464,9 +10392,9 @@ static void draw_shorts_view(void)
         while (*rem == ' ') rem++;
         shorten_title(rem, line2, 34);
     }
-    draw_title_with_emojis(info_x, 452.0f, RGBA8(255, 255, 255, 255), 0.58f, line1);
+    draw_text(info_x, 452.0f, RGBA8(255, 255, 255, 255), 0.58f, line1);
     if (line2[0]) {
-        draw_title_with_emojis(info_x, 472.0f, RGBA8(255, 255, 255, 255), 0.58f, line2);
+        draw_text(info_x, 472.0f, RGBA8(255, 255, 255, 255), 0.58f, line2);
     }
 
     /* Pildora oscura inferior con icono Play y descripcion/hashtags */
@@ -10587,9 +10515,9 @@ static void draw_shorts_view(void)
                     while (*r == ' ') r++;
                     shorten_title(r, c_l2, 34);
                 }
-                draw_title_with_emojis(px + 20.0f, cy + 48.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
+                draw_text(px + 20.0f, cy + 48.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
                 if (c_l2[0]) {
-                    draw_title_with_emojis(px + 20.0f, cy + 68.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l2);
+                    draw_text(px + 20.0f, cy + 68.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l2);
                 }
 
                 char lk_badge[32];
@@ -10728,7 +10656,7 @@ void home_draw(void)
     if (search_results_active && search_kind != LIST_OF_SEARCH) {
         char title[128];
         text_fit(0.85f, search_label, 780.0f, title, sizeof(title));
-        draw_title_with_emojis(76.0f, 74.0f, RGBA8(255, 255, 255, 255), 0.85f, title);
+        draw_text(76.0f, 74.0f, RGBA8(255, 255, 255, 255), 0.85f, title);
         if (search_kind == LIST_OF_CHANNELS && search_video_count > 0) {
             char count[16];
             snprintf(count, sizeof(count), "%u", search_video_count);
@@ -11000,8 +10928,4 @@ void home_shutdown(void)
     }
     free_button_icons();
     text_shutdown();
-    if (font) {
-        vita2d_free_pgf(font);
-        font = NULL;
-    }
 }
