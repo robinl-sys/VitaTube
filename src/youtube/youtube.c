@@ -1,6 +1,5 @@
 #include "youtube.h"
 #include "../innertube/innertube.h"
-#include "../vps/vps.h"
 #include "log.h"
 #include "i18n.h"
 #include <stdio.h>
@@ -11,14 +10,9 @@
 #include <time.h>
 #include <psp2/kernel/threadmgr.h>
 
-#define PIPED_API "https://vitatubeapi.duckdns.org"
-#define PIPED_PROXY "https://vitatubeproxy.duckdns.org"
 
-static char api_base[160] = PIPED_API;
-static char proxy_base[160] = PIPED_PROXY;
 static char region_code[3] = "US";
 static int region_auto = 1;
-static char auth_token[1024];
 static char auth_username[64];
 static AuthSession s_oauth_session;
 static unsigned int max_quality = 720;
@@ -372,32 +366,13 @@ static void load_config(void)
         mkdir("ux0:data/VitaTube", 0777);
         file = fopen("ux0:data/VitaTube/config.ini", "w");
         if (file) {
-            fprintf(file, "api_url=%s\nproxy_url=%s\nstream_api_url=%s\nregion=auto\n"
-                    "max_quality=480\nautoplay=1\nlang=auto\n", PIPED_API, PIPED_PROXY, STREAM_API_BASE_URL);
+            fprintf(file, "region=auto\nmax_quality=480\nautoplay=1\nlang=auto\n");
             fclose(file);
         }
         return;
     }
     while (fgets(line, sizeof(line), file)) {
-        if (strncmp(line, "api_url=", 8) == 0) {
-            sscanf(line + 8, "%159s", api_base);
-        } else if (strncmp(line, "proxy_url=", 10) == 0) {
-            sscanf(line + 10, "%159s", proxy_base);
-        } else if (strncmp(line, "stream_api_url=", 15) == 0) {
-            char custom_api[160];
-            if (sscanf(line + 15, "%159s", custom_api) == 1) {
-                if (strstr(custom_api, "147.224.168.110") != NULL) {
-                    stream_api_set_url(STREAM_API_BASE_URL);
-                } else {
-                    stream_api_set_url(custom_api);
-                }
-            }
-        } else if (strncmp(line, "cobalt_url=", 11) == 0) {
-            char custom_api[160];
-            if (sscanf(line + 11, "%159s", custom_api) == 1) {
-                stream_api_set_url(custom_api);
-            }
-        } else if (strncmp(line, "region=", 7) == 0 &&
+        if (strncmp(line, "region=", 7) == 0 &&
                    strncmp(line + 7, "auto", 4) != 0) {
             if (sscanf(line + 7, "%2[A-Za-z]", region_code) != 1) {
                 strcpy(region_code, "US");
@@ -490,24 +465,9 @@ static void thumb_cache_prune(void);
 int youtube_init(void)
 {
     thumb_cache_prune();
-    FILE *token_file;
-    FILE *user_file;
 
     load_config();
-    auth_token[0] = 0;
-    token_file = fopen("ux0:data/VitaTube/auth.token", "r");
-    if (token_file) {
-        fgets(auth_token, sizeof(auth_token), token_file);
-        auth_token[strcspn(auth_token, "\r\n")] = 0;
-        fclose(token_file);
-    }
     auth_username[0] = 0;
-    user_file = fopen("ux0:data/VitaTube/auth.user", "r");
-    if (user_file) {
-        fgets(auth_username, sizeof(auth_username), user_file);
-        auth_username[strcspn(auth_username, "\r\n")] = 0;
-        fclose(user_file);
-    }
 
     /* Inicializar sesion OAuth 2.0 Device Flow desde ux0:data/vitatube/auth.json */
     if (auth_init(&s_oauth_session) == 0 && s_oauth_session.logged_in) {
@@ -550,78 +510,16 @@ int youtube_oauth_poll(const AuthDeviceCode *code, volatile int *cancel_flag)
     return (int)st;
 }
 
-static int auth_request(const char *path, const char *username,
-                        const char *password)
-{
-    char url[320];
-    char body[512];
-    char response[HTTP_RESPONSE_MAX];
-    int written;
-    int result;
-    char token[1024];
-    FILE *file;
-    FILE *user_file;
-
-    if (!username || !password || !username[0] || !password[0] ||
-        strchr(username, '"') || strchr(username, '\\') ||
-        strchr(password, '"') || strchr(password, '\\')) {
-        return -1;
-    }
-
-    written = snprintf(url, sizeof(url), "%s%s", api_base, path);
-    if (written < 0 || written >= (int)sizeof(url)) return -1;
-    written = snprintf(body, sizeof(body),
-                       "{\"username\":\"%s\",\"password\":\"%s\"}",
-                       username, password);
-    if (written < 0 || written >= (int)sizeof(body)) return -1;
-    result = http_post_json(url, body, NULL, response, sizeof(response));
-    if (result <= 0 || json_field(response, "token", token,
-                                   sizeof(token)) < 0) {
-        vt_log(VT_LOG_ERROR, "[Auth] Fallo en %s status=%d", path, result);
-        return -1;
-    }
-    file = fopen("ux0:data/VitaTube/auth.token", "w");
-    if (!file) return -1;
-    fputs(token, file);
-    fputc('\n', file);
-    fclose(file);
-    strncpy(auth_token, token, sizeof(auth_token) - 1);
-    auth_token[sizeof(auth_token) - 1] = 0;
-    strncpy(auth_username, username, sizeof(auth_username) - 1);
-    auth_username[sizeof(auth_username) - 1] = 0;
-    user_file = fopen("ux0:data/VitaTube/auth.user", "w");
-    if (user_file) {
-        fputs(auth_username, user_file);
-        fputc('\n', user_file);
-        fclose(user_file);
-    }
-    vt_log(VT_LOG_INFO, "[Auth] Operacion completada: %s", path);
-    return 0;
-}
-
-int youtube_login(const char *username, const char *password)
-{
-    return auth_request("/login", username, password);
-}
-
-int youtube_register(const char *username, const char *password)
-{
-    return auth_request("/register", username, password);
-}
-
 int youtube_is_logged_in(void)
 {
-    return s_oauth_session.logged_in || auth_token[0] != 0;
+    return s_oauth_session.logged_in;
 }
 
 void youtube_logout(void)
 {
     auth_clear_session(&s_oauth_session);
     innertube_reset_shorts_feed();
-    auth_token[0] = 0;
     auth_username[0] = 0;
-    remove("ux0:data/VitaTube/auth.token");
-    remove("ux0:data/VitaTube/auth.user");
 }
 
 static const struct { const char *code; const char *name; } s_regions[] = {
@@ -716,24 +614,6 @@ int youtube_search_shorts(const char *query, YoutubeVideo *videos, unsigned int 
     return (st == IT_OK && count > 0) ? (int)count : 0;
 }
 
-int youtube_search(const char *query, char *response, unsigned int size)
-{
-    char url[512];
-    char encoded_query[256];
-    int written;
-
-    if (encode_query(query, encoded_query, sizeof(encoded_query)) < 0) {
-        return -1;
-    }
-    written = snprintf(url, sizeof(url), "%s/search?q=%s&filter=videos",
-                       api_base, encoded_query);
-    if (written < 0 || written >= (int)sizeof(url)) return -1;
-    vt_log(VT_LOG_INFO, "[YouTube] Busqueda iniciada");
-    return auth_token[0]
-        ? http_get_auth(url, auth_token, response, size)
-        : http_get(url, response, size);
-}
-
 int youtube_parse_suggestions(const char *json, char suggestions[][64], unsigned int max_count)
 {
     if (!json) return 0;
@@ -797,18 +677,6 @@ int youtube_suggestions(const char *query, char suggestions[][64], unsigned int 
     if (result <= 0) return 0;
 
     return youtube_parse_suggestions(response, suggestions, max_count);
-}
-
-int youtube_streams(const char *video_id, char *response, unsigned int size)
-{
-    char url[320];
-    int written = snprintf(url, sizeof(url), "%s/streams/%s",
-                           api_base, video_id);
-    if (written < 0 || written >= (int)sizeof(url)) return -1;
-    vt_log(VT_LOG_INFO, "[YouTube] Streams solicitados");
-    return auth_token[0]
-        ? http_get_auth(url, auth_token, response, size)
-        : http_get(url, response, size);
 }
 
 int youtube_select_stream(const char *json, char *url, unsigned int size,
@@ -883,14 +751,6 @@ int youtube_get_stream_urls(const char *video_id,
 int youtube_get_direct_stream_url(const char *video_id, char *url, unsigned int size)
 {
     return youtube_get_stream_urls(video_id, url, size, NULL, 0);
-}
-
-int youtube_get_vps_stream_url(const char *video_id, char *url, unsigned int size)
-{
-    (void)video_id;
-    (void)url;
-    (void)size;
-    return -1;
 }
 
 int youtube_get_stream_url(const char *video_id, char *url, unsigned int size)
@@ -1348,9 +1208,6 @@ void youtube_save_config(void)
     FILE *file = fopen("ux0:data/VitaTube/config.ini", "w");
     if (!file) return;
 
-    fprintf(file, "api_url=%s\n", api_base);
-    fprintf(file, "proxy_url=%s\n", proxy_base);
-    fprintf(file, "stream_api_url=%s\n", stream_api_get_active_url());
     if (region_auto) {
         fprintf(file, "region=auto\n");
     } else {

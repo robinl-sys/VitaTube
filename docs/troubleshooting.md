@@ -25,3 +25,7 @@ Logs can contain your search terms and the videos you opened. Check them before 
 | Signing in fails | Check the connection and request a new code from the account screen |
 | A video stream cannot be loaded | YouTube may not offer a compatible H.264 stream for that video; see the log |
 | Playback keeps buffering at 720p 60 fps | Choose 720p or 480p in the player's quality menu |
+
+## Videos that never play
+
+Some videos, for example some made for children, are offered by YouTube only with separate picture and sound, and serve only the first part to this app. They cannot be played.

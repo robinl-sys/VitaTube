@@ -18,17 +18,16 @@ set(VITA_VERSION "00.20")
 add_executable(${PROJECT_NAME}
     src/main.c
     src/log.c
+    src/debugnet_stub.c
     src/i18n.c
     src/app.c
     src/audio.c
     src/auth/auth.c
     src/innertube/innertube.c
-    src/vps/vps.c
     src/ui/home.c
     src/ui/text.c
     src/network/http.c
     src/network/cJSON.c
-    src/network/stream_api.c
     src/youtube/youtube.c
     src/youtube/history.c
     src/player/video_player.c
@@ -43,7 +42,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     src
     src/auth
     src/innertube
-    src/vps
     src/ui
     src/network
     src/youtube
@@ -92,7 +90,6 @@ target_link_libraries(${PROJECT_NAME}
     ScePower_stub
     SceSysmodule_stub
     SceIofilemgr_stub
-    debugnet
     SceNet_stub
     SceNetCtl_stub
     SceHttp_stub

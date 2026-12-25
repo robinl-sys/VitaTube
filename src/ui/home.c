@@ -1869,8 +1869,16 @@ static void update_related_thumbnails(void)
     }
 }
 
+static void open_channel_view(const char *channel_id, const char *channel_name,
+                              const char *avatar_url, const char *subscriber_text);
+
 static void open_player_for_video(const YoutubeVideo *video)
 {
+    /* lists mix in channel cards, which have no stream to play */
+    if (video && video->is_channel) {
+        open_channel_view(video->id, video->title, video->channel, video->published);
+        return;
+    }
     if (!video) return;
 
     /* Reportar el tiempo exacto visto del video anterior antes de abrir otro */
@@ -3033,55 +3041,6 @@ static void open_search_dialog(void)
     history_thumb_limit = 12;
     start_history_thumbnails();
     log_event("keyboard_open");
-}
-
-static void open_account_keyboard(unsigned int field)
-{
-    keyboard_text[0] = 0;
-    keyboard_row = 0;
-    keyboard_column = 0;
-    keyboard_shift = 0;
-    keyboard_touch_latched = 0;
-    keyboard_target = field + 1;
-    keyboard_active = 1;
-}
-
-static void submit_account(void)
-{
-    int result;
-    unsigned int account_operation = account_view;
-
-    if (!account_username[0] || !account_password[0] ||
-        (account_view == 2 &&
-         strcmp(account_password, account_confirm_password) != 0)) {
-        account_status = "Completa los campos y confirma la contrasena";
-        return;
-    }
-    account_status = account_view == 1 ? "Iniciando sesion..." :
-        "Registrando cuenta...";
-    result = account_view == 1
-        ? youtube_login(account_username, account_password)
-        : youtube_register(account_username, account_password);
-    if (result == 0) {
-        account_status = "Sesion iniciada correctamente";
-        account_view = 0;
-        active_view = 0;
-        content_offset = 0;
-        selected_row = 0;
-        selected_column = 0;
-        clear_thumbnails(online_thumbnails);
-        online_video_count = 0;
-        subs_video_count = 0;
-        subs_worker_state = 0;
-        start_startup_request();
-        log_event("account_success mode=%u user=%s", account_operation,
-                  account_username);
-    } else {
-        account_status = account_view == 1
-            ? "No se pudo iniciar sesion"
-            : "No se pudo registrar la cuenta";
-        log_event("account_failed mode=%u result=%d", account_operation, result);
-    }
 }
 
 static void draw_text(float x, float y, unsigned int color, float scale,
@@ -9448,6 +9407,15 @@ static float compute_short_progress(const YoutubeVideo *v)
     return prog;
 }
 
+/* Account button in the top left corner. */
+static void draw_header_avatar(void)
+{
+    const char *letter = youtube_is_logged_in() && youtube_username()[0] ? "U" : "A";
+    vita2d_draw_fill_circle(28.0f, 26.0f, 20.0f, RGBA8(220, 85, 20, 255));
+    draw_text(28.0f - (float)text_width(0.9f, letter) * 0.5f, 36.0f,
+              RGBA8(255, 255, 255, 255), 0.9f, letter);
+}
+
 static void draw_shorts_view(void)
 {
     unsigned int total_sh = active_shorts_count();
@@ -9462,9 +9430,7 @@ static void draw_shorts_view(void)
     }
 
     /* 1. Barra lateral a la izquierda para poder cambiar de seccion en cualquier momento */
-    vita2d_draw_fill_circle(28.0f, 26.0f, 13.0f, RGBA8(220, 85, 20, 255));
-    draw_text(23.0f, 32.0f, RGBA8(255, 255, 255, 255), 0.65f,
-              youtube_is_logged_in() && youtube_username()[0] ? "U" : "A");
+    draw_header_avatar();
 
     for (unsigned int i = 0; i < SIDEBAR_ITEMS; ++i) {
         float y = (i == 5) ? 485.0f : (85.0f + (float)i * 62.0f);
@@ -9880,9 +9846,7 @@ void home_draw(void)
     }
 
     /* 1. Header estilo YouTube TV: Avatar + Pildora Buscar + Logo YouTube */
-    vita2d_draw_fill_circle(28.0f, 26.0f, 13.0f, RGBA8(220, 85, 20, 255));
-    draw_text(23.0f, 32.0f, RGBA8(255, 255, 255, 255), 0.65f,
-              youtube_is_logged_in() && youtube_username()[0] ? "U" : "A");
+    draw_header_avatar();
 
     unsigned int pill_bg = keyboard_active ? RGBA8(245, 245, 245, 255) : RGBA8(38, 38, 38, 255);
     unsigned int pill_fg = keyboard_active ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255);
@@ -9892,10 +9856,10 @@ void home_draw(void)
     draw_text(85.0f, 32.0f, pill_fg, 0.65f,
               search_label[0] != 0 ? search_label : i18n_str(STR_SEARCH_PLACEHOLDER));
 
-    float yt_x = 810.0f;
-    float yt_y = 16.0f;
-    draw_youtube_logo_icon(yt_x + 13.0f, yt_y + 9.0f, 26.0f);
-    draw_text(yt_x + 32.0f, yt_y + 14.0f, RGBA8(255, 255, 255, 255), 0.72f, "VitaTube");
+    /* logo and name, right-aligned and centred on the search pill */
+    float name_x = 940.0f - (float)text_width(0.95f, "VitaTube");
+    draw_youtube_logo_icon(name_x - 29.0f, 26.0f, 42.0f);
+    draw_text(name_x, 36.0f, RGBA8(255, 255, 255, 255), 0.95f, "VitaTube");
 
     /* 2. Barra lateral (Sidebar): Iconos PNG limpios (solido activo, lineas inactivo) */
     for (unsigned int i = 0; i < SIDEBAR_ITEMS; ++i) {

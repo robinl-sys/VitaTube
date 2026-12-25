@@ -2,7 +2,6 @@
 #define YOUTUBE_H
 
 #include "http.h"
-#include "stream_api.h"
 #include "../auth/auth.h"
 
 typedef struct YoutubeVideo {
@@ -93,8 +92,6 @@ AuthSession *youtube_auth_session(void);
 int youtube_oauth_start(AuthDeviceCode *out_code);
 int youtube_oauth_poll(const AuthDeviceCode *code, volatile int *cancel_flag);
 
-int youtube_login(const char *username, const char *password);
-int youtube_register(const char *username, const char *password);
 int youtube_is_logged_in(void);
 void youtube_logout(void);
 
@@ -131,9 +128,7 @@ int youtube_fetch_subtitles(const char *base_url,
                             YoutubeSubtitleCue *out_cues,
                             unsigned int max_cues);
 
-int youtube_search(const char *query, char *response, unsigned int size);
 int youtube_suggestions(const char *query, char suggestions[][64], unsigned int max_count);
-int youtube_streams(const char *video_id, char *response, unsigned int size);
 int youtube_select_stream(const char *json, char *url, unsigned int size,
                           unsigned int *quality);
 int youtube_get_stream_url(const char *video_id, char *url, unsigned int size);
@@ -141,7 +136,6 @@ int youtube_get_stream_urls(const char *video_id,
                             char *video_url, unsigned int video_size,
                             char *audio_url, unsigned int audio_size);
 int youtube_get_direct_stream_url(const char *video_id, char *url, unsigned int size);
-int youtube_get_vps_stream_url(const char *video_id, char *url, unsigned int size);
 int youtube_parse_videos(const char *json, YoutubeVideo *videos,
                          unsigned int capacity);
 int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,

@@ -4,7 +4,7 @@
 
 - [VitaSDK](https://vitasdk.org), with the `VITASDK` environment variable set
 - CMake 3.16 or newer, and Make or Ninja
-- The VitaSDK packages linked in `CMakeLists.txt`, among them vita2d, curl, OpenSSL, libass, HarfBuzz, FriBidi, FreeType, libarchive, bzip2, zstd, libpng, zlib, libjpeg-turbo and debugnet
+- The VitaSDK packages linked in `CMakeLists.txt`, among them vita2d, curl, OpenSSL, libass, HarfBuzz, FriBidi, FreeType, libarchive, bzip2, zstd, libpng, zlib and libjpeg-turbo
 
 Prebuilt headers and static libraries for libmpv (with GXM rendering), FFmpeg and Jansson are included in `build/vita-media/`.
 

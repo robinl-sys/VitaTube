@@ -32,7 +32,7 @@ vita2d interface (src/ui/)
 | `src/app.c` | Main loop, input and module lifecycle |
 | `src/audio.c` | Interface sound effects |
 | `src/i18n.c` | Translations |
-| `src/log.c` | Log files and debugnet output |
+| `src/log.c` | Log files |
 | `src/auth/auth.c` | Google sign-in and token storage |
 | `src/innertube/innertube.c` | InnerTube client |
 | `src/ui/home.c` | Screens, touch and button handling, Shorts and player interface |
