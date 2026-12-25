@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <time.h>
+#include <psp2/kernel/threadmgr.h>
 
 #define PIPED_API "https://vitatubeapi.duckdns.org"
 #define PIPED_PROXY "https://vitatubeproxy.duckdns.org"
@@ -476,8 +479,11 @@ static void detect_region(void)
     }
 }
 
+static void thumb_cache_prune(void);
+
 int youtube_init(void)
 {
+    thumb_cache_prune();
     FILE *token_file;
     FILE *user_file;
 
@@ -1075,8 +1081,90 @@ void youtube_report_watch(const char *video_id)
     innertube_report_watch(&s_oauth_session, video_id, i18n_get_hl(), region_code);
 }
 
-int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,
-                               unsigned int size)
+/* Thumbnails are kept on the memory card so lists don't fetch them again.
+ * Titles and lists are not cached; they are always requested fresh. */
+#define THUMB_DIR "ux0:data/VitaTube/thumbs"
+#define THUMB_MAX_AGE (7 * 24 * 60 * 60)  /* creators do change thumbnails */
+#define THUMB_MAX_FILES 1500              /* roughly 25 MB */
+
+static int is_image(const unsigned char *b, int bytes)
+{
+    if (bytes < 64) return 0;
+    return (b[0] == 0xFF && b[1] == 0xD8) ||
+           (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47);
+}
+
+/* Returns 0 if the id is not safe to use as a file name. */
+static int thumb_path(const char *id, char *path, size_t size)
+{
+    for (const char *c = id; *c; ++c) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+              (*c >= '0' && *c <= '9') || *c == '-' || *c == '_')) return 0;
+    }
+    return snprintf(path, size, THUMB_DIR "/%s", id) < (int)size;
+}
+
+static int thumb_cache_read(const char *path, void *buffer, unsigned int size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    size_t bytes = fread(buffer, 1, size, file);
+    int complete = fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (!complete || !is_image(buffer, (int)bytes)) return -1;
+    return (int)bytes;
+}
+
+static void thumb_cache_write(const char *path, const void *buffer, int bytes)
+{
+    char temp[192];
+    /* several loader threads may fetch the same video at once */
+    snprintf(temp, sizeof(temp), "%s.%x.tmp", path, (unsigned)sceKernelGetThreadId());
+    FILE *file = fopen(temp, "wb");
+    if (!file) return;
+    int ok = fwrite(buffer, 1, (size_t)bytes, file) == (size_t)bytes;
+    ok = (fclose(file) == 0) && ok;
+    if (ok) {
+        remove(path);
+        ok = rename(temp, path) == 0;
+    }
+    if (!ok) remove(temp);
+}
+
+/* Removes expired files, and everything if the folder still grew too large. */
+static void thumb_cache_prune(void)
+{
+    mkdir("ux0:data/VitaTube", 0777);
+    mkdir(THUMB_DIR, 0777);
+    time_t now = time(NULL);
+    unsigned int kept = 0, removed = 0;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        DIR *dir = opendir(THUMB_DIR);
+        if (!dir) return;
+        int remove_all = pass == 1;
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            char path[192];
+            struct stat info;
+            if (entry->d_name[0] == '.') continue;
+            if (snprintf(path, sizeof(path), THUMB_DIR "/%s", entry->d_name) >= (int)sizeof(path)) continue;
+            if (remove_all || strstr(entry->d_name, ".tmp") ||
+                (stat(path, &info) == 0 && now - info.st_mtime > THUMB_MAX_AGE)) {
+                if (remove(path) == 0) ++removed;
+            } else {
+                ++kept;
+            }
+        }
+        closedir(dir);
+        if (kept <= THUMB_MAX_FILES) break;
+        kept = 0;
+    }
+    vt_log(VT_LOG_INFO, "[Thumbs] Cache: %u kept, %u removed", kept, removed);
+}
+
+static int fetch_thumbnail(const YoutubeVideo *video, void *buffer,
+                           unsigned int size)
 {
     char url[128];
 
@@ -1109,6 +1197,25 @@ int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,
     }
     if (bytes < 64 || b[0] != 0xFF || b[1] != 0xD8) {
         return -1;
+    }
+    return bytes;
+}
+
+int youtube_download_thumbnail(const YoutubeVideo *video, void *buffer,
+                               unsigned int size)
+{
+    char path[160];
+
+    if (!video || !video->id[0] || !buffer || size < 64) return -1;
+    int cacheable = thumb_path(video->id, path, sizeof(path));
+    if (cacheable) {
+        int bytes = thumb_cache_read(path, buffer, size);
+        if (bytes > 0) return bytes;
+    }
+    int bytes = fetch_thumbnail(video, buffer, size);
+    /* a full buffer means the image was probably cut off */
+    if (cacheable && bytes > 0 && (unsigned int)bytes < size) {
+        thumb_cache_write(path, buffer, bytes);
     }
     return bytes;
 }

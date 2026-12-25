@@ -316,9 +316,8 @@ static int sidebar_hit_index(int y)
     if (y < 178) return 1; /* Shorts (y=147) */
     if (y < 240) return 2; /* Tendencias (y=209) */
     if (y < 302) return 3; /* Suscripciones (y=271) */
-    if (y < 395) return 4; /* Biblioteca / Historial (y=333) */
-    if (y >= 430) return 5; /* Configuracion (y=485) */
-    return -1;
+    if (y < 409) return 4; /* Biblioteca / Historial (y=333) */
+    return 5; /* Configuracion (y=485) */
 }
 static int keyboard_active;
 static unsigned int keyboard_row;
@@ -3273,7 +3272,7 @@ static void draw_sidebar_icon(unsigned int index, float y, unsigned int color, i
         id = filled ? UI_ICON_CONFIGURACIONES : UI_ICON_CONFIGURACIONES_LINEAS;
     }
 
-    draw_ui_icon(id, cx, cy, 20.0f, color);
+    draw_ui_icon(id, cx, cy, 30.0f, color);
 }
 
 static void shorten_title(const char *source, char *target,
@@ -9010,7 +9009,7 @@ static void draw_shorts_view(void)
         unsigned int is_item_active = ((sidebar_active && i == selected_sidebar) ||
                                        (!sidebar_active && (channel_shorts_active ? (i == 1) : (i == active_view))));
         if (sidebar_active && i == selected_sidebar) {
-            draw_rounded_rectangle(6.0f, y - 16.0f, 44.0f, 32.0f, 16.0f, RGBA8(255, 255, 255, 45));
+            draw_rounded_rectangle(3.0f, y - 23.0f, 50.0f, 46.0f, 23.0f, RGBA8(255, 255, 255, 45));
         }
         unsigned int icon_color = is_item_active ? RGBA8(255, 255, 255, 255) : RGBA8(140, 140, 140, 180);
         draw_sidebar_icon(i, y, icon_color, (int)is_item_active);
@@ -9443,7 +9442,7 @@ void home_draw(void)
                                        (!sidebar_active && i == active_view));
 
         if (sidebar_active && i == selected_sidebar) {
-            draw_rounded_rectangle(6.0f, y - 16.0f, 44.0f, 32.0f, 16.0f, RGBA8(255, 255, 255, 35));
+            draw_rounded_rectangle(3.0f, y - 23.0f, 50.0f, 46.0f, 23.0f, RGBA8(255, 255, 255, 35));
         }
 
         unsigned int icon_color = is_item_active ? RGBA8(255, 255, 255, 255) : RGBA8(160, 160, 160, 190);
