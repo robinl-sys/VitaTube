@@ -38,7 +38,7 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 
 ## Installation
 
-This fork has no prebuilt download yet, so [build the VPK yourself](docs/building.md). The [releases of the original project](https://github.com/DIGP1/VitaTube/releases) are ready to install, but do not include the changes listed above.
+Download `VitaTube.vpk` from the [releases of this fork](https://github.com/robinl-sys/VitaTube/releases), or [build it yourself](docs/building.md).
 
 1. Copy `VitaTube.vpk` to your Vita and install it with VitaShell.
 2. Connect the Vita to Wi-Fi and check that its date and time are correct.
