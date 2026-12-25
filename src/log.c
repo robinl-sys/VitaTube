@@ -46,7 +46,7 @@ int vt_log_init(void)
     s_log_file = fopen(LOG_DIR "vitatube.log", "w");
     if (s_log_file) {
         write_timestamp(s_log_file);
-        fprintf(s_log_file, "=== VitaTube Log Iniciado ===\n");
+        fprintf(s_log_file, "=== VitaTube Log Iniciado === build " __DATE__ " " __TIME__ "\n");
         fflush(s_log_file);
     }
 

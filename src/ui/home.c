@@ -296,6 +296,8 @@ static YoutubeSubtitleCue *sub_worker_cues = NULL;
 static volatile unsigned int sub_worker_cue_count = 0;
 static char shorts_meta_pending_id[32] = {0};
 static uint64_t player_resume_ms = 0;
+/* Finger on the seek bar: where it would jump to, 0..1, or -1. */
+static float player_scrub = -1.0f;
 static int player_is_subscribed = 0;
 static int player_like_state = 0;
 static unsigned long player_video_views = 0;
@@ -1563,6 +1565,7 @@ static void save_resume_position(void)
         history_position_set(resume_id, 0);
     } else if (resume_sec >= 10) {
         history_position_set(resume_id, resume_sec);
+        log_event("resume_saved video=%s sec=%u", resume_id, resume_sec);
     }
     resume_saved_tick = anim_tick;
 }
@@ -1954,8 +1957,11 @@ static void open_player_for_video(const YoutubeVideo *video)
     player_show_sub_list = 0;
     player_sub_cursor = 0;
     player_sub_scroll = 0;
+    player_scrub = -1.0f;
     player_resume_ms = player_video_is_live
         ? 0 : (uint64_t)history_position_get(player_video_id) * 1000;
+    log_event("resume_lookup video=%s sec=%u live=%d", player_video_id,
+              (unsigned int)(player_resume_ms / 1000), player_video_is_live);
 
     free_author_avatar_texture();
     start_shorts_meta_request(player_video_id);
@@ -4893,7 +4899,7 @@ static float player_layout(PlayerRect r[PLAYER_BTN_COUNT])
         }
         first = last + 1;
     }
-    return top - 14.0f;
+    return top - 26.0f;
 }
 
 /* Button in the row above (step -1) or below (step 1) closest to `from`, or -1. */
@@ -4915,6 +4921,56 @@ static int player_button_in_next_row(const PlayerRect *r, int from, int step)
     return best;
 }
 
+static int player_overlay_visible(void)
+{
+    return player_overlay_timer > 0 || player_state == 1 ||
+           video_player_get_status() == VPLAYER_BUFFERING ||
+           player_show_desc || player_show_comments || player_show_settings;
+}
+
+static float player_bar_part(int x)
+{
+    float part = ((float)x - PCTL_X) / PCTL_W;
+    return part < 0.0f ? 0.0f : part > 1.0f ? 1.0f : part;
+}
+
+static unsigned int player_total_sec(void)
+{
+    if (player_video_duration > 0) return player_video_duration;
+    return (unsigned int)(video_player_get_duration() / 1000);
+}
+
+/* Follow a finger that started on the seek bar and jump when it is lifted.
+ * Sliding far above the bar cancels. Returns 1 while it owns the touch. */
+static int player_scrub_update(void)
+{
+    static int was_down, active;
+    int down = s_gesture.down && s_gesture.frame == anim_tick;
+    PlayerRect r[PLAYER_BTN_COUNT];
+    float bar_y = player_layout(r);
+
+    if (down && !was_down) {
+        active = player_overlay_visible() && !player_video_is_live &&
+                 player_total_sec() > 0 &&
+                 s_gesture.y0 >= bar_y - 30 && s_gesture.y0 <= bar_y + 22 &&
+                 s_gesture.x0 >= PCTL_X - 20 && s_gesture.x0 <= PCTL_X + PCTL_W + 20;
+    }
+    was_down = down;
+    if (!active) return 0;
+
+    if (down) {
+        player_scrub = s_gesture.y < bar_y - 110 ? -1.0f : player_bar_part(s_gesture.x);
+        player_overlay_timer = 240;
+    } else {
+        if (player_scrub >= 0.0f) {
+            video_player_seek_to((uint64_t)(player_scrub * player_total_sec() * 1000.0f));
+        }
+        player_scrub = -1.0f;
+        active = 0;
+    }
+    return 1;
+}
+
 static float player_list_limit(void)
 {
     float height = (float)player_related_count * PLIST_PITCH + 10.0f;
@@ -4927,13 +4983,6 @@ static void player_list_show_focus(void)
     float bottom = top + PLIST_PITCH + 10.0f - 544.0f;
     if (player_list_target > top) player_list_target = top;
     if (player_list_target < bottom) player_list_target = bottom;
-}
-
-static int player_overlay_visible(void)
-{
-    return player_overlay_timer > 0 || player_state == 1 ||
-           video_player_get_status() == VPLAYER_BUFFERING ||
-           player_show_desc || player_show_comments || player_show_settings;
 }
 
 /* Tap while a player settings panel is open: select the row that was hit and
@@ -6165,6 +6214,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                 dragging_list = 0;
             }
         }
+        if (player_scrub_update()) return;
         if (gesture == GESTURE_TAP) {
             if (!player_overlay_visible()) {
                 player_overlay_timer = 240;
@@ -6179,17 +6229,6 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     YoutubeVideo selected = player_related_videos[c];
                     audio_play_select();
                     open_player_for_video(&selected);
-                }
-                return;
-            }
-            if (tap_y >= bar_y - 18 && tap_y <= bar_y + 12) {
-                float part = ((float)tap_x - PCTL_X) / PCTL_W;
-                if (part < 0.0f) part = 0.0f;
-                if (part > 1.0f) part = 1.0f;
-                uint64_t dur_ms = video_player_get_duration();
-                unsigned int total_sec = (player_video_duration > 0) ? player_video_duration : ((dur_ms > 0) ? (unsigned int)(dur_ms / 1000) : 0);
-                if (total_sec > 0 && !player_video_is_live) {
-                    video_player_seek_to((uint64_t)(part * total_sec * 1000.0f));
                 }
                 return;
             }
@@ -8129,6 +8168,8 @@ static void draw_player_screen(void)
 
     float progress = (total_sec > 0) ? ((float)cur_sec / (float)total_sec) : 0.0f;
     if (progress > 1.0f) progress = 1.0f;
+    int scrubbing = player_scrub >= 0.0f;
+    if (scrubbing) progress = player_scrub;
 
     int has_error = (player_error_msg[0] != '\0' || st == VPLAYER_ERROR);
     int is_rebuffering = (!has_error && video_player_is_rebuffering());
@@ -8258,26 +8299,46 @@ static void draw_player_screen(void)
         snprintf(total_time_str, sizeof(total_time_str), "%u:%02u", total_m, total_s);
     }
 
-    draw_text(PCTL_X, bar_y - 10.0f, RGBA8(235, 235, 235, 255), 0.56f, cur_time_str);
+    draw_text(PCTL_X, bar_y - 12.0f, RGBA8(235, 235, 235, 255), 0.56f, cur_time_str);
     float total_w = text_width(0.56f, total_time_str);
-    draw_text(PCTL_X + PCTL_W - total_w, bar_y - 10.0f, RGBA8(235, 235, 235, 255), 0.56f, total_time_str);
+    draw_text(PCTL_X + PCTL_W - total_w, bar_y - 12.0f, RGBA8(235, 235, 235, 255), 0.56f, total_time_str);
 
     float bar_x = PCTL_X;
     float bar_w = PCTL_W;
-    float bar_h = (player_focus_section == PLAYER_FOCUS_SEEKBAR) ? 6.0f : 4.0f;
+    int bar_focused = scrubbing || player_focus_section == PLAYER_FOCUS_SEEKBAR;
+    float bar_h = bar_focused ? 12.0f : 10.0f;
 
     /* Pista base */
     draw_rounded_rectangle(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5f, RGBA8(75, 75, 75, 200));
 
     /* Progreso actual y cabezal */
+    float fill_w = bar_w * progress;
+    float head_x = bar_x + fill_w, head_y = bar_y + bar_h * 0.5f;
     if (progress > 0.0f) {
-        float fill_w = bar_w * progress;
         draw_rounded_rectangle(bar_x, bar_y, fill_w, bar_h, bar_h * 0.5f, RGBA8(255, 255, 255, 255));
-        float head_r = (player_focus_section == PLAYER_FOCUS_SEEKBAR) ? 6.5f : 4.5f;
-        vita2d_draw_fill_circle(bar_x + fill_w, bar_y + bar_h * 0.5f, head_r, RGBA8(255, 255, 255, 255));
-        if (player_focus_section == PLAYER_FOCUS_SEEKBAR) {
-            vita2d_draw_fill_circle(bar_x + fill_w, bar_y + bar_h * 0.5f, 2.5f, RGBA8(220, 20, 30, 255));
+    }
+    vita2d_draw_fill_circle(head_x, head_y, bar_focused ? 13.0f : 9.0f, RGBA8(255, 255, 255, 255));
+    if (bar_focused) {
+        vita2d_draw_fill_circle(head_x, head_y, 5.0f, RGBA8(220, 20, 30, 255));
+    }
+
+    if (scrubbing) {
+        /* the time under the finger, high enough not to be hidden by it */
+        unsigned int at = (unsigned int)(progress * (float)total_sec);
+        char at_str[32];
+        if (at >= 3600) {
+            snprintf(at_str, sizeof(at_str), "%u:%02u:%02u", at / 3600, at / 60 % 60, at % 60);
+        } else {
+            snprintf(at_str, sizeof(at_str), "%u:%02u", at / 60, at % 60);
         }
+        float tw = (float)text_width(1.0f, at_str);
+        float w = tw + 40.0f;
+        float x = head_x - w * 0.5f;
+        if (x < 8.0f) x = 8.0f;
+        if (x > 952.0f - w) x = 952.0f - w;
+        draw_rounded_rectangle(x, bar_y - 104.0f, w, 50.0f, 14.0f, RGBA8(15, 15, 18, 240));
+        draw_text(x + 20.0f, bar_y - 68.0f, RGBA8(255, 255, 255, 255), 1.0f, at_str);
+        vita2d_draw_rectangle(head_x - 1.5f, bar_y - 54.0f, 3.0f, 44.0f, RGBA8(255, 255, 255, 220));
     }
 
     /* 5. Control buttons */

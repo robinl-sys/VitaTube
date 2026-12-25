@@ -234,6 +234,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Panel tactil trasero",
         [STR_SET_LEFT_HANDED]           = "Modo para zurdos",
         [STR_PLAYER_RESUMED_AT]         = "Continuando desde",
+        [STR_PLAYER_WAIT]               = "Espera a que inicie el video...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Esa parte aún se está descargando",
     },
 
     /* ======================== ENGLISH (EN) ======================== */
@@ -442,6 +444,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Rear touch pad",
         [STR_SET_LEFT_HANDED]           = "Left-handed player mode",
         [STR_PLAYER_RESUMED_AT]         = "Resumed at",
+        [STR_PLAYER_WAIT]               = "Wait for the video to start...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "That part is still downloading",
     },
 
     /* ======================== PORTUGUES (PT) ======================== */
@@ -650,6 +654,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Painel traseiro",
         [STR_SET_LEFT_HANDED]           = "Player para canhotos",
         [STR_PLAYER_RESUMED_AT]         = "Retomando em",
+        [STR_PLAYER_WAIT]               = "Aguarde o vídeo começar...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Essa parte ainda está sendo baixada",
     },
 
     /* ======================== FRANCAIS (FR) ======================== */
@@ -858,6 +864,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Pave tactile arriere",
         [STR_SET_LEFT_HANDED]           = "Lecteur pour gaucher",
         [STR_PLAYER_RESUMED_AT]         = "Reprise à",
+        [STR_PLAYER_WAIT]               = "Attendez le début de la vidéo...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Cette partie est encore en téléchargement",
     },
 
     /* ======================== DEUTSCH (DE) ======================== */
@@ -1066,6 +1074,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Hinteres Touchpad",
         [STR_SET_LEFT_HANDED]           = "Linkshänder-Player",
         [STR_PLAYER_RESUMED_AT]         = "Fortgesetzt bei",
+        [STR_PLAYER_WAIT]               = "Warte, bis das Video startet...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Dieser Teil wird noch geladen",
     },
 
     /* ======================== ITALIANO (IT) ======================== */
@@ -1274,6 +1284,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Touchpad posteriore",
         [STR_SET_LEFT_HANDED]           = "Player per mancini",
         [STR_PLAYER_RESUMED_AT]         = "Ripreso da",
+        [STR_PLAYER_WAIT]               = "Attendi l'avvio del video...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Questa parte è ancora in download",
     },
 
     /* ======================== RUSSIAN (RU) ======================== */
@@ -1482,6 +1494,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "Задняя сенсорная панель",
         [STR_SET_LEFT_HANDED]           = "Плеер для левшей",
         [STR_PLAYER_RESUMED_AT]         = "Продолжение с",
+        [STR_PLAYER_WAIT]               = "Дождитесь начала видео...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "Эта часть ещё загружается",
     },
 
     /* ======================== JAPANESE (JA) ======================== */
@@ -1690,6 +1704,8 @@ static const char * const s_strings[I18N_LANG_COUNT][STR_COUNT] = {
         [STR_SET_REAR_TOUCH]            = "背面タッチパッド",
         [STR_SET_LEFT_HANDED]           = "左利き用プレーヤー",
         [STR_PLAYER_RESUMED_AT]         = "続きから再生",
+        [STR_PLAYER_WAIT]               = "再生開始までお待ちください...",
+        [STR_PLAYER_NOT_LOADED_YET]     = "この部分はまだ読み込み中です",
     },
 };
 

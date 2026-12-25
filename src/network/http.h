@@ -33,6 +33,8 @@ int http_get_binary(const char *url, void *response, unsigned int response_size)
 void http_set_hls_start(unsigned int start_ms);
 /* Time in the video at which that download actually begins. */
 unsigned int http_get_hls_start(void);
+/* 1 while the current download is an HLS VOD, which can start at any time. */
+int http_hls_is_vod(void);
 void http_set_preferred_quality(unsigned int max_quality);
 void http_set_preferred_fps(unsigned int max_fps);
 unsigned int http_get_preferred_fps(void);

@@ -72,10 +72,16 @@ static int s_has_queued_seek = 0;
 static uint64_t s_queued_seek_ms = 0;
 static unsigned int s_seek_debounce_frames = 0;
 
+#define SEEK_REPLY 100
+
 static uint64_t s_current_time_ms = 0;  /* relative to where the stream starts */
 static uint64_t s_start_request_ms = 0;
 static uint64_t s_restart_target_ms = 0;
 static int s_restart_wanted = 0;
+static int s_restart_paused = 0;     /* carried over to the reopened stream */
+static int s_restart_is_seek = 0;
+static int s_opened_by_seek = 0;
+static uint64_t s_opening_at_ms = 0; /* shown until the stream has loaded */
 static uint64_t s_duration_ms = 0;
 static uint64_t s_pending_seek_ms = 0;
 static unsigned int s_current_volume = 80;
@@ -566,6 +572,8 @@ int video_player_take_restart(uint64_t *target_ms)
 {
     if (!s_restart_wanted) return 0;
     s_restart_wanted = 0;
+    s_restart_paused = (s_status == VPLAYER_PAUSED);
+    s_restart_is_seek = 1;
     *target_ms = s_restart_target_ms;
     return 1;
 }
@@ -573,14 +581,14 @@ int video_player_take_restart(uint64_t *target_ms)
 int video_player_open_av(const char *video_url, const char *audio_url)
 {
     if (!video_url || !video_url[0]) {
-        set_player_error("URL de stream vacia o invalida");
+        set_player_error(i18n_str(STR_ERR_PLAYBACK));
         return -1;
     }
 
     video_player_close();
 
     if (ensure_mpv_initialized() < 0) {
-        set_player_error("No se pudo inicializar el motor de video");
+        set_player_error(i18n_str(STR_ERR_PLAYBACK));
         return -1;
     }
 
@@ -597,13 +605,17 @@ int video_player_open_av(const char *video_url, const char *audio_url)
     s_stage = PLAYER_STAGE_DOWNLOADING;
     s_current_time_ms = 0;
     http_set_hls_start((unsigned int)s_start_request_ms);
+    s_opening_at_ms = s_start_request_ms;
+    s_opened_by_seek = s_restart_is_seek;
+    s_restart_is_seek = 0;
     s_start_request_ms = 0;
     s_restart_wanted = 0;
     s_duration_ms = 0;
     s_obs_seeking = 0;
     s_obs_eof = 0;
     s_obs_paused = 0;
-    s_keep_paused_on_reload = 0;
+    s_keep_paused_on_reload = s_restart_paused;
+    s_restart_paused = 0;
     s_has_rendered_frame = 0;
     s_first_frame_logged = 0;
     s_file_loaded = 0;
@@ -645,7 +657,7 @@ int video_player_open_av(const char *video_url, const char *audio_url)
         sceKernelStartThread(s_download_thread_id, 0, NULL);
     } else {
         vt_log(VT_LOG_ERROR, "[VideoPlayer] Error al crear hilo de descarga de video");
-        set_player_error("No se pudo iniciar el hilo de descarga");
+        set_player_error(i18n_str(STR_ERR_PLAYBACK));
         return -1;
     }
 
@@ -807,12 +819,19 @@ void video_player_toggle_pause(void)
     }
 }
 
+static void request_restart(double target_sec)
+{
+    s_restart_target_ms = target_sec > 0.0 ? (uint64_t)(target_sec * 1000.0) : 0;
+    s_restart_wanted = 1;
+    s_has_queued_seek = 0;
+}
+
 static void perform_safe_seek_to_sec(double target_sec, const char *mode_label, unsigned int debounce_frames)
 {
     if (!s_mpv || !s_file_loaded ||
         (s_stage != PLAYER_STAGE_PLAYING && s_stage != PLAYER_STAGE_PAUSED)) {
         vt_log(VT_LOG_INFO, "[VideoPlayer] Seek %s ignorado (aun cargando)", mode_label);
-        set_player_notice("Espera a que inicie el video...", 90);
+        set_player_notice(i18n_str(STR_PLAYER_WAIT), 90);
         return;
     }
 
@@ -826,18 +845,20 @@ static void perform_safe_seek_to_sec(double target_sec, const char *mode_label, 
         target_sec = 0.0;
     }
 
-    /* from here on relative to the start of the loaded stream */
-    double start_sec = (double)http_get_hls_start() / 1000.0;
-    if (start_sec > 0.0) {
-        if (target_sec < start_sec) {
-            s_restart_target_ms = (uint64_t)(target_sec * 1000.0);
-            s_restart_wanted = 1;
+    if (http_hls_is_vod()) {
+        /* mpv can only move within what it has cached; anywhere else, reopen
+         * the stream at the wanted position. */
+        double rel_sec = target_sec - (double)http_get_hls_start() / 1000.0;
+        double cache_end_sec = -1.0;
+        if (mpv_get_property(s_mpv, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &cache_end_sec) < 0) {
+            cache_end_sec = -1.0;
+        }
+        if (rel_sec < 0.0 || rel_sec > cache_end_sec - 1.5) {
+            request_restart(target_sec);
             return;
         }
-        target_sec -= start_sec;
-    }
-
-    if (!s_download_completed && target_sec > real_cur_sec) {
+        target_sec = rel_sec;
+    } else if (!s_download_completed && target_sec > real_cur_sec) {
         double cache_end_sec = -1.0;
         if (mpv_get_property(s_mpv, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &cache_end_sec) < 0 ||
             cache_end_sec < 0.0) {
@@ -855,11 +876,10 @@ static void perform_safe_seek_to_sec(double target_sec, const char *mode_label, 
         if (target_sec > max_safe_sec) {
             if (max_safe_sec > real_cur_sec + 1.0) {
                 target_sec = max_safe_sec;
-                set_player_notice("Adelantando hasta el buffer disponible", 90);
-            } else {
+                            } else {
                 vt_log(VT_LOG_INFO, "[VideoPlayer] Seek %s bloqueado: en el limite del buffer (%.1fs)",
                        mode_label, cache_end_sec);
-                set_player_notice("Aun descargando esa parte del video...", 90);
+                set_player_notice(i18n_str(STR_PLAYER_NOT_LOADED_YET), 90);
                 return;
             }
         }
@@ -885,7 +905,7 @@ void video_player_seek(int64_t delta_seconds)
     if (!s_mpv || !s_file_loaded ||
         (s_stage != PLAYER_STAGE_PLAYING && s_stage != PLAYER_STAGE_PAUSED)) {
         vt_log(VT_LOG_INFO, "[VideoPlayer] Seek relativo ignorado (aun cargando)");
-        set_player_notice("Espera a que inicie el video...", 90);
+        set_player_notice(i18n_str(STR_PLAYER_WAIT), 90);
         return;
     }
 
@@ -955,7 +975,7 @@ const char *video_player_get_notice(void)
 
 uint64_t video_player_get_current_time(void)
 {
-    return s_file_loaded ? s_current_time_ms + http_get_hls_start() : 0;
+    return s_file_loaded ? s_current_time_ms + http_get_hls_start() : s_opening_at_ms;
 }
 
 uint64_t video_player_get_duration(void)
@@ -1032,7 +1052,7 @@ void video_player_update(void)
         if (s_download_completed && (s_download_result <= 0 || s_bytes_downloaded < 4096)) {
             vt_log(VT_LOG_ERROR, "[VideoPlayer] Fallo en descarga de video: ret=%d bytes=%u",
                    s_download_result, s_bytes_downloaded);
-            set_player_error("No se pudo descargar el stream de YouTube");
+            set_player_error(i18n_str(STR_ERR_STREAM));
             return;
         }
 
@@ -1063,7 +1083,7 @@ void video_player_update(void)
         int err = mpv_command(s_mpv, cmd);
         if (err < 0) {
             vt_log(VT_LOG_ERROR, "[VideoPlayer] Error loadfile vts: %s", mpv_error_string(err));
-            set_player_error("No se pudo abrir el flujo de video");
+            set_player_error(i18n_str(STR_ERR_PLAYBACK));
             return;
         }
 
@@ -1116,7 +1136,7 @@ void video_player_update(void)
                 break;
             }
             case MPV_EVENT_FILE_LOADED: {
-                if (http_get_hls_start() > 0) {
+                if (http_get_hls_start() > 0 && !s_opened_by_seek) {
                     char resumed[64];
                     unsigned int at = http_get_hls_start() / 1000;
                     snprintf(resumed, sizeof(resumed), "%s %u:%02u",
@@ -1141,6 +1161,13 @@ void video_player_update(void)
                 s_status = pause_flag ? VPLAYER_PAUSED : VPLAYER_PLAYING;
                 s_keep_paused_on_reload = 0;
                 s_pending_seek_ms = 0;
+                break;
+            }
+            case MPV_EVENT_COMMAND_REPLY: {
+                /* mpv refused a seek it was thought to manage from its cache */
+                if (event->reply_userdata == SEEK_REPLY && event->error < 0 && http_hls_is_vod()) {
+                    request_restart((double)(s_current_time_ms + http_get_hls_start()) / 1000.0);
+                }
                 break;
             }
             case MPV_EVENT_PROPERTY_CHANGE: {
@@ -1178,7 +1205,7 @@ void video_player_update(void)
                     if (s_mpv_fatal_err[0]) {
                         set_player_error(s_mpv_fatal_err);
                     } else if (!s_file_loaded || !s_has_rendered_frame) {
-                        set_player_error("El stream no contiene video valido o se corto");
+                        set_player_error(i18n_str(STR_ERR_PLAYBACK));
                     } else if (s_loop_enabled && s_bytes_downloaded > 0) {
                         video_player_restart_from_buffer();
                     } else {
@@ -1219,7 +1246,7 @@ void video_player_update(void)
                 snprintf(pos_str, sizeof(pos_str), "%llu.%03u",
                          (unsigned long long)(target_ms / 1000), (unsigned int)(target_ms % 1000));
                 const char *cmd[] = {"seek", pos_str, "absolute", NULL};
-                int r = mpv_command_async(s_mpv, 0, cmd);
+                int r = mpv_command_async(s_mpv, SEEK_REPLY, cmd);
                 if (r < 0) {
                     vt_log(VT_LOG_WARN, "[VideoPlayer] Error al enviar seek (%s): %s",
                            pos_str, mpv_error_string(r));
@@ -1237,7 +1264,7 @@ void video_player_update(void)
                 set_player_error(s_mpv_fatal_err);
                 return;
             } else if (!s_has_rendered_frame || (s_download_completed && s_download_result <= 0)) {
-                set_player_error("El stream no contiene video valido o se corto");
+                set_player_error(i18n_str(STR_ERR_PLAYBACK));
                 return;
             } else if (s_loop_enabled && s_bytes_downloaded > 0) {
                 video_player_restart_from_buffer();

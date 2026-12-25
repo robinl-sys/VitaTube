@@ -1632,11 +1632,18 @@ static int parse_m3u8_segment_list(const char *playlist, char ***out_urls, int *
 
 static volatile unsigned int s_hls_start_request_ms;
 static volatile unsigned int s_hls_start_ms;
+static volatile int s_hls_is_vod;
 
 void http_set_hls_start(unsigned int start_ms)
 {
     s_hls_start_request_ms = start_ms;
     s_hls_start_ms = 0;
+    s_hls_is_vod = 0;
+}
+
+int http_hls_is_vod(void)
+{
+    return s_hls_is_vod;
 }
 
 unsigned int http_get_hls_start(void)
@@ -1721,7 +1728,7 @@ static int hls_aud_worker_start(HlsAudWorker *w, const char *ua, volatile int *s
     w->req_sema = -1;
     w->done_sema = -1;
     w->ua = ua;
-    w->buf.max_cap = 2 * 1024 * 1024;
+    w->buf.max_cap = 8 * 1024 * 1024;
     w->buf.stop_flag = stop_flag;
 
     w->req_sema = sceKernelCreateSema("HlsAudReq", 0, 0, 1, NULL);
@@ -2001,7 +2008,7 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
     if (has_aud_worker) {
         hls_aud_worker_submit(&aud_w, aud_pl_url, 20L);
     }
-    CurlDynBufCtx pl_buf = { NULL, 0, 0, 2 * 1024 * 1024, stop_flag };
+    CurlDynBufCtx pl_buf = { NULL, 0, 0, 8 * 1024 * 1024, stop_flag };
     int vpl_ok = (curl_fetch_dyn_reuse(curl, vid_pl_url, ua, &pl_buf, 20L) > 0);
     int apl_ok = 0;
     if (has_aud_worker) {
@@ -2036,6 +2043,7 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
         }
         s_hls_start_request_ms = 0;
         s_hls_start_ms = first_ms;
+        s_hls_is_vod = 1;
 
         char **a_segs = NULL;
         int a_count = 0;

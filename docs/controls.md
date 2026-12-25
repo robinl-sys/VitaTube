@@ -24,6 +24,8 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 
 ## Video player
 
+To jump, put a finger on the progress bar and slide: the time you would jump to is shown, and lifting the finger jumps there. Slide well above the bar to cancel. Jumping outside the loaded part reloads the video there, which takes a moment and lands within a few seconds of the spot.
+
 A video you left part-way starts again where you stopped (not live streams or Shorts). To start over, choose the playback time row in the player's settings and confirm.
 
 With "Left-handed player mode" turned on in Settings, the controls are on the left and the suggested videos on the right.
