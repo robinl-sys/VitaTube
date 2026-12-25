@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
     src/ui/home.c
     src/ui/text.c
     src/network/http.c
+    src/network/tls.c
     src/network/cJSON.c
     src/youtube/youtube.c
     src/youtube/history.c
@@ -112,6 +113,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     FILE assets/icon0.png sce_sys/icon0.png
     FILE assets/fonts/NotoSans-Medium.ttf assets/fonts/NotoSans-Medium.ttf
     FILE assets/fonts/NotoSans-LICENSE.txt assets/fonts/NotoSans-LICENSE.txt
+    FILE assets/certs/google-roots.pem assets/certs/google-roots.pem
     FILE assets/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
     FILE assets/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
     FILE assets/livearea/contents/template.xml sce_sys/livearea/contents/template.xml

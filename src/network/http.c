@@ -10,6 +10,7 @@
 #include <psp2/sysmodule.h>
 #include <sys/socket.h>
 #include <curl/curl.h>
+#include "tls.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -607,8 +608,7 @@ static int curl_fetch_dyn_reuse_ex(CURL *curl, const char *url, const char *ua,
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_sec);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
     if (ctx->stop_flag) {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_stop_progress_cb);
@@ -2608,8 +2608,7 @@ static int http_download_file_curl(const char *url, const char *dest_path,
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
 
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;

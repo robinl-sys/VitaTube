@@ -3,6 +3,7 @@
 #include "../i18n.h"
 
 #include <curl/curl.h>
+#include "../network/tls.h"
 #include <jansson.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -196,8 +197,7 @@ static InnerTubeStatus execute_innertube_http_post(const char *url,
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
 
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;
@@ -3224,8 +3224,7 @@ static long execute_authenticated_tracking_get_once(const char *url, const AuthS
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 12L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
 
     curl_easy_perform(curl);
     long http_code = 0;
@@ -3315,8 +3314,7 @@ static void ensure_visitor_data(void)
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 12L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
 
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;
@@ -3562,8 +3560,7 @@ static json_t *request_player_tracking_json(AuthSession *session,
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+        vt_curl_verify(curl);
 
         res = curl_easy_perform(curl);
         http_code = 0;
@@ -4469,8 +4466,7 @@ static int fetch_caption_raw_curl(const char *url, InnerTubeBuffer *out_buf, lon
                      "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, innertube_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, out_buf);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    vt_curl_verify(curl);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
 

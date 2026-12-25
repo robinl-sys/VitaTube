@@ -26,6 +26,10 @@ Logs can contain your search terms and the videos you opened. Check them before 
 | A video stream cannot be loaded | YouTube may not offer a compatible H.264 stream for that video; see the log |
 | Playback keeps buffering at 720p 60 fps | Choose 720p or 480p in the player's quality menu |
 
+## Nothing loads
+
+The app checks the certificates of Google's servers against the list Google publishes at <https://pki.goog/roots.pem>, stored in `assets/certs/google-roots.pem`. If `vitatube.log` contains `[TLS] certificate refused`, check that the console's date and time are right. If they are, the list may be out of date: update the app, or replace the file and rebuild.
+
 ## Videos that never play
 
 Some videos, for example some made for children, are offered by YouTube only with separate picture and sound, and serve only the first part to this app. They cannot be played.

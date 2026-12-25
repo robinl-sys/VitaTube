@@ -8,6 +8,7 @@
 #include "i18n.h"
 #include "home.h"
 #include "http.h"
+#include "tls.h"
 #include "youtube.h"
 #include "history.h"
 #include "audio.h"
@@ -36,6 +37,7 @@ void app_init(void)
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     int http_result = http_init();
     int log_result = vt_log_init();
+    vt_tls_init();
 
     if (log_result >= 0) {
         vt_log(VT_LOG_INFO, "[VitaTube] Inicio de la aplicacion");
