@@ -492,6 +492,7 @@ static int shorts_swipe_handled = 0;
 
 static YoutubeComment shorts_comments[12];
 static unsigned int shorts_comment_count = 0;
+static YoutubeCounts shorts_meta_counts, video_counts;
 static volatile int shorts_meta_state = 0; /* 0=idle, 1=cargando, 2=listo */
 static int shorts_meta_thread = -1;
 static char shorts_meta_video_id[32] = {0};
@@ -1625,6 +1626,19 @@ static void update_account_states(void)
     }
 }
 
+/* The number of likes, empty if unknown. */
+static const char *likes_text(void)
+{
+    if (strcmp(shorts_meta_video_id, player_video_id) != 0) return "";
+    return player_like_state == 1 && video_counts.likes_with_own[0]
+        ? video_counts.likes_with_own : video_counts.likes;
+}
+
+static const char *comments_text(void)
+{
+    return strcmp(shorts_meta_video_id, player_video_id) == 0 ? video_counts.comments : "";
+}
+
 static YoutubeVideo meta_related[12];
 static unsigned int meta_related_count;
 static char meta_related_id[32];
@@ -1653,6 +1667,7 @@ static int shorts_meta_worker(SceSize args, void *arg)
     /* not if another video has been opened since: its subscribe button would
      * act on this one's channel */
     if (!shorts_meta_pending_id[0]) player_channel_brief = brief;
+    youtube_get_last_counts(&shorts_meta_counts);
     meta_related_count = youtube_get_related(meta_related, 12);
     snprintf(meta_related_id, sizeof(meta_related_id), "%s", shorts_meta_video_id);
     if (ch_buf[0] != '\0') {
@@ -1690,6 +1705,7 @@ static void start_shorts_meta_request(const char *video_id)
         sceKernelDeleteThread(shorts_meta_thread);
         shorts_meta_thread = -1;
     }
+    if (strcmp(shorts_meta_video_id, video_id) != 0) memset(&video_counts, 0, sizeof(video_counts));
     snprintf(shorts_meta_video_id, sizeof(shorts_meta_video_id), "%s", video_id);
     shorts_meta_is_short = ((active_view == 1 && !player_active) || channel_shorts_active) ? 1 : 0;
     shorts_meta_channel[0] = '\0';
@@ -1870,6 +1886,8 @@ static unsigned int resume_sec;
 static unsigned int resume_length;
 static unsigned int resume_saved_tick;
 
+static void open_player_for_video(const YoutubeVideo *video);
+
 static void save_resume_position(void)
 {
     if (!resume_id[0]) return;
@@ -1922,6 +1940,101 @@ static void player_switch_quality_ex(unsigned int new_q, unsigned int new_fps)
         position = (uint64_t)resume_sec * 1000;
     }
     player_reload(player_video_is_live ? 0 : position);
+}
+
+/* What was played lately, so that suggestions do not lead round in circles. */
+#define PLAYED_MAX 24
+static char played_ids[PLAYED_MAX][32];
+static unsigned int played_at;
+
+static int was_played(const char *id)
+{
+    for (unsigned int i = 0; i < PLAYED_MAX; ++i) {
+        if (strcmp(played_ids[i], id) == 0) return 1;
+    }
+    return 0;
+}
+
+static void remember_played(const char *id)
+{
+    if (was_played(id)) return;
+    snprintf(played_ids[played_at], sizeof(played_ids[0]), "%s", id);
+    played_at = (played_at + 1) % PLAYED_MAX;
+}
+
+/* The video after the current one: the next of an open playlist, or else the
+ * first suggestion that has not been played yet. */
+static int next_video(YoutubeVideo *out)
+{
+    if (search_results_active && search_kind == LIST_OF_PLAYLIST) {
+        unsigned int i = 0;
+        while (i < search_video_count && strcmp(search_videos[i].id, player_video_id) != 0) ++i;
+        if (i < search_video_count) {
+            while (++i < search_video_count && search_videos[i].is_channel) { }
+            if (i >= search_video_count) return 0;      /* its end */
+            *out = search_videos[i];
+            /* the page follows, which also makes it load further parts */
+            content_offset = i / grid_columns() * grid_columns();
+            selected_row = 0;
+            selected_column = i % grid_columns();
+            return 1;
+        }
+    }
+    for (unsigned int i = 0; i < player_related_count; ++i) {
+        const YoutubeVideo *v = &player_related_videos[i];
+        if (v->is_channel || v->is_live || was_played(v->id)) continue;
+        *out = *v;
+        return 1;
+    }
+    return 0;
+}
+
+/* Autoplay: at the end of a video the next one is announced, then opened. */
+#define AUTOPLAY_FRAMES 300
+#define AUTOPLAY_X 260
+#define AUTOPLAY_Y 196
+#define AUTOPLAY_W 440
+#define AUTOPLAY_H 128
+static YoutubeVideo autoplay_video;
+static int autoplay_left;           /* frames until it starts, 0 = nothing announced */
+static int autoplay_settled;        /* decided for this video */
+
+static int player_panel_open(void)
+{
+    return player_show_settings || player_show_desc || player_show_comments ||
+           player_show_channel_card || keyboard_active || account_view;
+}
+
+static void autoplay_start_now(void)
+{
+    YoutubeVideo video = autoplay_video;
+    autoplay_left = 0;
+    log_event("autoplay video=%s", video.id);
+    open_player_for_video(&video);
+}
+
+static void update_autoplay(void)
+{
+    if (!player_active || player_state != 0 || player_error_msg[0] ||
+        video_player_get_status() != VPLAYER_COMPLETED) {
+        autoplay_left = autoplay_settled = 0;
+        return;
+    }
+    if (player_panel_open()) return;
+    if (autoplay_left > 0) {
+        if (--autoplay_left == 0) autoplay_start_now();
+        return;
+    }
+    if (autoplay_settled) return;
+    autoplay_settled = 1;
+    if (!youtube_autoplay() || player_video_is_live) return;
+    /* a stream that broke off is not the end */
+    if (strcmp(resume_id, player_video_id) == 0 && resume_length > 0 &&
+        resume_sec + 20 < resume_length) {
+        log_event("autoplay_not_at_end sec=%u of=%u", resume_sec, resume_length);
+        return;
+    }
+    if (next_video(&autoplay_video)) autoplay_left = AUTOPLAY_FRAMES;
 }
 
 static void track_resume_position(void)
@@ -2270,6 +2383,7 @@ static void open_player_for_video(const YoutubeVideo *video)
     /* Reportar el tiempo exacto visto del video anterior antes de abrir otro */
     flush_watch_progress();
 
+    remember_played(video->id);
     s_watch_current_video = *video;
     s_watch_has_video = 1;
     s_watch_marked_local = 0;
@@ -2495,6 +2609,7 @@ static void update_player(void)
                 start_shorts_meta_request(next_id);
             }
         } else if (strcmp(player_video_id, shorts_meta_video_id) == 0) {
+            video_counts = shorts_meta_counts;
             if (strcmp(s_watch_staged_session.video_id, player_video_id) == 0) {
                 s_watch_session = s_watch_staged_session;
                 if (s_watch_session.is_live) {
@@ -5688,8 +5803,11 @@ static void player_activate(int button)
             video_player_toggle_pause();
             break;
         case PLAYER_BTN_NEXT: {
-            if (player_related_count > 0) {
-                YoutubeVideo next_v = player_related_videos[0];
+            YoutubeVideo next_v;
+            if (next_video(&next_v)) {
+                open_player_for_video(&next_v);
+            } else if (player_related_count > 0) {
+                next_v = player_related_videos[0];
                 open_player_for_video(&next_v);
             }
             break;
@@ -6104,6 +6222,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
     update_channel_loading();
     update_player();
     track_resume_position();
+    update_autoplay();
     update_related_thumbnails();
     video_player_update();
     if (list_popup) {
@@ -6670,6 +6789,20 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         Gesture gesture = GESTURE_NONE;
         if (!player_show_channel_card) {
             gesture = gesture_update(touch, &tap_x, &tap_y);
+        }
+        if (autoplay_left > 0 && !player_panel_open()) {
+            int on_card = gesture == GESTURE_TAP && tap_x >= AUTOPLAY_X && tap_x < AUTOPLAY_X + AUTOPLAY_W &&
+                          tap_y >= AUTOPLAY_Y && tap_y < AUTOPLAY_Y + AUTOPLAY_H;
+            if ((pressed & SCE_CTRL_CROSS) || on_card) {
+                audio_play_select();
+                autoplay_start_now();
+                return;
+            }
+            if (pressed || gesture != GESTURE_NONE) autoplay_left = 0;
+            if ((pressed & SCE_CTRL_CIRCLE) || gesture == GESTURE_TAP) {
+                audio_play_cancel();
+                return;
+            }
         }
         if (player_show_settings && gesture == GESTURE_TAP) {
             pressed |= player_panel_tap(tap_x, tap_y);
@@ -9318,24 +9451,8 @@ static void draw_player_screen(void)
                          c->likes[0] ? c->likes : "0");
                 draw_text(px + 50.0f, cy + 24.0f, RGBA8(195, 205, 230, 255), 0.50f, auth_line);
 
-                char c_l1[76] = {0}, c_l2[76] = {0};
-                size_t clen = strlen(c->text);
-                if (clen <= 70) {
-                    snprintf(c_l1, sizeof(c_l1), "%s", c->text);
-                } else {
-                    size_t sp = 70;
-                    while (sp > 35 && c->text[sp] != ' ') sp--;
-                    if (c->text[sp] != ' ') sp = 70;
-                    memcpy(c_l1, c->text, sp);
-                    c_l1[sp] = '\0';
-                    const char *r = c->text + sp;
-                    while (*r == ' ') r++;
-                    shorten_title(r, c_l2, 70);
-                }
-                draw_text(px + 24.0f, cy + 46.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
-                if (c_l2[0]) {
-                    draw_text(px + 24.0f, cy + 64.0f, RGBA8(225, 225, 235, 255), 0.50f, c_l2);
-                }
+                draw_wrapped_lines(px + 24.0f, cy + 46.0f, 18.0f, pw - 64.0f, 0.52f,
+                                   RGBA8(245, 245, 250, 255), c->text, 2, 0);
             }
         }
     }
@@ -9969,14 +10086,17 @@ static void draw_phone_texts(const YoutubeVideo *v)
             draw_wrapped_lines(36.0f, y + 49.0f, 25.0f, 472.0f, 0.60f,
                                RGBA8(245, 245, 250, 255), c->text, 3, 0);
         }
+        if (shorts_comment_count == 0) {
+            const char *state = i18n_str(shorts_meta_state == 1 ? STR_PLAYER_COMMENTS_LOADING
+                                                                : STR_PLAYER_COMMENTS_EMPTY);
+            draw_text(272.0f - (float)text_width(0.60f, state) * 0.5f, 600.0f,
+                      RGBA8(200, 200, 210, 255), 0.60f, state);
+        }
         return;
     }
 
-    unsigned long likes = (v && v->views > 0 ? (v->views / 12 + 120) : 27000) + (player_like_state == 1 ? 1 : 0);
-    format_views(likes, text, 20);
-    phone_caption(rx, 484.0f, text);
-    snprintf(text, sizeof(text), "%u", shorts_comment_count > 0 ? shorts_comment_count * 23 : 138);
-    phone_caption(rx, 572.0f, text);
+    phone_caption(rx, 484.0f, likes_text());
+    phone_caption(rx, 572.0f, comments_text());
     phone_caption(rx, 660.0f, i18n_str(STR_SAVE));
     phone_caption(rx, 748.0f, i18n_str(STR_SHARE));
     phone_caption(rx, 832.0f, "Remix");
@@ -10083,6 +10203,26 @@ static float compute_short_progress(const YoutubeVideo *v)
 static void draw_header_avatar(void)
 {
     draw_account_picture(28.0f, 26.0f, 20.0f, RGBA8(15, 15, 15, 255));
+}
+
+static void draw_autoplay(void)
+{
+    if (autoplay_left <= 0 || player_panel_open()) return;
+    const float cx = AUTOPLAY_X + AUTOPLAY_W * 0.5f;
+    const float bar_w = AUTOPLAY_W - 40.0f;
+    char text[160];
+    draw_rounded_rectangle(AUTOPLAY_X, AUTOPLAY_Y, AUTOPLAY_W, AUTOPLAY_H, 14.0f, RGBA8(20, 20, 24, 240));
+    snprintf(text, sizeof(text), i18n_str(STR_NEXT_VIDEO_IN), (unsigned int)(autoplay_left + 59) / 60);
+    draw_text(cx - (float)text_width(0.60f, text) * 0.5f, AUTOPLAY_Y + 30.0f, RGBA8(185, 190, 200, 255), 0.60f, text);
+    text_fit(0.72f, autoplay_video.title, bar_w, text, sizeof(text));
+    draw_text(cx - (float)text_width(0.72f, text) * 0.5f, AUTOPLAY_Y + 62.0f, RGBA8(255, 255, 255, 255), 0.72f, text);
+    vita2d_draw_rectangle(AUTOPLAY_X + 20.0f, AUTOPLAY_Y + 78.0f, bar_w, 3.0f, RGBA8(70, 70, 78, 255));
+    vita2d_draw_rectangle(AUTOPLAY_X + 20.0f, AUTOPLAY_Y + 78.0f,
+                          bar_w * (1.0f - (float)autoplay_left / AUTOPLAY_FRAMES), 3.0f,
+                          RGBA8(255, 20, 40, 255));
+    float w = draw_text_with_buttons(2000.0f, 0.0f, 0, 0.56f, i18n_str(STR_NEXT_VIDEO_HINT));
+    draw_text_with_buttons(cx - w * 0.5f, AUTOPLAY_Y + 109.0f, RGBA8(215, 215, 220, 255), 0.56f,
+                           i18n_str(STR_NEXT_VIDEO_HINT));
 }
 
 static void draw_player_notice(void)
@@ -10327,11 +10467,7 @@ static void draw_shorts_view(void)
         : (lk_foc ? RGBA8(15, 15, 15, 255) : RGBA8(245, 245, 245, 255));
     draw_ui_icon((player_like_state == 1) ? UI_ICON_CORAZON : UI_ICON_CORAZON_LINEAS,
                  act_cx, lk_cy, 20.0f, lk_col);
-    unsigned long like_cnt = (v->views > 0 ? (v->views / 12 + 120) : 37000) + (player_like_state == 1 ? 1 : 0);
-    char like_str[24];
-    format_views(like_cnt, like_str, sizeof(like_str));
-    float lw = (float)text_width(0.48f, like_str);
-    draw_text(act_cx - lw * 0.5f, lk_cy + 35.0f, RGBA8(235, 235, 235, 255), 0.48f, like_str);
+    draw_text_centered(act_cx, lk_cy + 35.0f, RGBA8(235, 235, 235, 255), 0.48f, likes_text());
 
     /* 5.2 Boton Dislike */
     float dk_cy = 290.0f;
@@ -10353,11 +10489,7 @@ static void draw_shorts_view(void)
     unsigned int cm_col = cm_foc ? RGBA8(15, 15, 15, 255) : RGBA8(245, 245, 245, 255);
     draw_ui_icon((shorts_show_comments || cm_foc) ? UI_ICON_COMENTARIO : UI_ICON_COMENTARIO_LINEAS,
                  act_cx, cm_cy, 20.0f, cm_col);
-    char cm_cnt_str[24];
-    snprintf(cm_cnt_str, sizeof(cm_cnt_str), "%u",
-             shorts_comment_count > 0 ? (shorts_comment_count * 142) : 1704);
-    float cw = (float)text_width(0.48f, cm_cnt_str);
-    draw_text(act_cx - cw * 0.5f, cm_cy + 35.0f, RGBA8(235, 235, 235, 255), 0.48f, cm_cnt_str);
+    draw_text_centered(act_cx, cm_cy + 35.0f, RGBA8(235, 235, 235, 255), 0.48f, comments_text());
 
     /* 5.4 Boton Compartir / Pantalla Completa */
     float sh_cy = 430.0f;
@@ -10394,6 +10526,10 @@ static void draw_shorts_view(void)
 
         if (shorts_meta_state == 1 && shorts_comment_count == 0) {
             draw_text(px + 55.0f, py + 240.0f, RGBA8(200, 200, 210, 255), 0.58f, i18n_str(STR_PLAYER_COMMENTS_LOADING));
+        } else if (shorts_comment_count == 0) {
+            const char *none = i18n_str(STR_PLAYER_COMMENTS_EMPTY);
+            draw_text(px + (pw - (float)text_width(0.58f, none)) * 0.5f, py + 240.0f,
+                      RGBA8(200, 200, 210, 255), 0.58f, none);
         } else {
             unsigned int max_vis = 4;
             for (unsigned int i = 0; i < max_vis && (shorts_comment_scroll + i) < shorts_comment_count; i++) {
@@ -10407,27 +10543,11 @@ static void draw_shorts_view(void)
                 shorten_title(c->author[0] ? c->author : "@user", auth_short, sizeof(auth_short));
                 draw_text(px + 44.0f, cy + 24.0f, RGBA8(200, 205, 220, 255), 0.50f, auth_short);
 
-                char c_l1[38] = {0}, c_l2[38] = {0};
-                size_t clen = strlen(c->text);
-                if (clen <= 34) {
-                    snprintf(c_l1, sizeof(c_l1), "%s", c->text);
-                } else {
-                    size_t sp = 34;
-                    while (sp > 16 && c->text[sp] != ' ') sp--;
-                    if (c->text[sp] != ' ') sp = 34;
-                    memcpy(c_l1, c->text, sp);
-                    c_l1[sp] = '\0';
-                    const char *r = c->text + sp;
-                    while (*r == ' ') r++;
-                    shorten_title(r, c_l2, 34);
-                }
-                draw_text(px + 20.0f, cy + 48.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l1);
-                if (c_l2[0]) {
-                    draw_text(px + 20.0f, cy + 68.0f, RGBA8(245, 245, 250, 255), 0.52f, c_l2);
-                }
+                draw_wrapped_lines(px + 20.0f, cy + 48.0f, 20.0f, pw - 56.0f, 0.52f,
+                                   RGBA8(245, 245, 250, 255), c->text, 2, 0);
 
                 char lk_badge[32];
-                snprintf(lk_badge, sizeof(lk_badge), "%s: %s", i18n_str(STR_LIKES_WORD), c->likes[0] ? c->likes : "12");
+                snprintf(lk_badge, sizeof(lk_badge), "%s: %s", i18n_str(STR_LIKES_WORD), c->likes[0] ? c->likes : "0");
                 draw_text(px + 20.0f, cy + 86.0f, RGBA8(150, 155, 165, 255), 0.44f, lk_badge);
             }
         }
@@ -10638,6 +10758,7 @@ void home_draw(void)
 
     if (player_active) {
         draw_player_screen();
+        draw_autoplay();
         draw_player_notice();
         return;
     }

@@ -2840,6 +2840,7 @@ static void extract_runs_concat(json_t *node, char *out, size_t out_sz)
 }
 
 static YoutubeChannelBrief s_last_video_channel;
+static YoutubeCounts s_last_counts;
 
 static void normalize_yt3_jpeg_url(const char *raw_url, char *out, size_t out_sz, int upgrade_avatar_176)
 {
@@ -2891,6 +2892,64 @@ void innertube_get_last_video_channel(YoutubeChannelBrief *out)
 {
     if (!out) return;
     *out = s_last_video_channel;
+}
+
+void innertube_get_last_counts(YoutubeCounts *out)
+{
+    if (out) *out = s_last_counts;
+}
+
+static json_t *find_object(json_t *node, const char *name, int depth)
+{
+    json_t *found = NULL, *value;
+    if (!node || depth > 24) return NULL;
+    if (json_is_array(node)) {
+        size_t i;
+        json_array_foreach(node, i, value) {
+            if ((found = find_object(value, name, depth + 1)) != NULL) return found;
+        }
+    } else if (json_is_object(node)) {
+        if ((found = json_object_get(node, name)) != NULL) return found;
+        const char *key;
+        json_object_foreach(node, key, value) {
+            if ((found = find_object(value, name, depth + 1)) != NULL) return found;
+        }
+    }
+    return NULL;
+}
+
+/* A count as YouTube writes it, like "96.365" or "19 Mio."; where it is hidden
+ * there is a word without a number instead. */
+static void copy_count(char *out, size_t size, const char *text)
+{
+    out[0] = '\0';
+    if (text && strpbrk(text, "0123456789") && strlen(text) < size) snprintf(out, size, "%s", text);
+}
+
+static void read_counts(json_t *root)
+{
+    memset(&s_last_counts, 0, sizeof(s_last_counts));
+    json_t *results = json_object_get(json_object_get(json_object_get(root, "contents"),
+                                      "twoColumnWatchNextResults"), "results");
+    json_t *like = find_object(find_object(results, "segmentedLikeDislikeButtonViewModel", 0),
+                               "likeButtonViewModel", 0);
+    const char *title = json_string_value(json_object_get(
+        find_object(find_object(like, "defaultButtonViewModel", 0), "buttonViewModel", 0), "title"));
+    copy_count(s_last_counts.likes, sizeof(s_last_counts.likes), title);
+    title = json_string_value(json_object_get(
+        find_object(find_object(like, "toggledButtonViewModel", 0), "buttonViewModel", 0), "title"));
+    copy_count(s_last_counts.likes_with_own, sizeof(s_last_counts.likes_with_own), title);
+
+    size_t i;
+    json_t *panel;
+    json_array_foreach(json_object_get(root, "engagementPanels"), i, panel) {
+        panel = json_object_get(panel, "engagementPanelSectionListRenderer");
+        const char *id = json_string_value(json_object_get(panel, "panelIdentifier"));
+        if (!id || !strstr(id, "comments-section")) continue;
+        copy_count(s_last_counts.comments, sizeof(s_last_counts.comments),
+                   extract_text_obj(json_object_get(find_object(json_object_get(panel, "header"),
+                                    "engagementPanelTitleHeaderRenderer", 0), "contextualInfo")));
+    }
 }
 
 static void find_continuation_token_recursive(json_t *node, int depth, char *out_tok, size_t tok_sz)
@@ -3084,7 +3143,7 @@ static void walk_next_metadata(json_t *node, int depth,
                     snprintf(c->author, sizeof(c->author), "%s", (author_txt && author_txt[0]) ? author_txt : "@usuario");
                     snprintf(c->text, sizeof(c->text), "%s", content_txt);
                     while (likes_txt && *likes_txt == ' ') likes_txt++;
-                    snprintf(c->likes, sizeof(c->likes), "%s", (likes_txt && likes_txt[0]) ? likes_txt : "1");
+                    snprintf(c->likes, sizeof(c->likes), "%s", (likes_txt && likes_txt[0]) ? likes_txt : "0");
                     (*count)++;
                     return;
                 }
@@ -3102,7 +3161,7 @@ static void walk_next_metadata(json_t *node, int depth,
                     snprintf(c->author, sizeof(c->author), "%s", (author_txt && author_txt[0]) ? author_txt : "@usuario");
                     snprintf(c->text, sizeof(c->text), "%s", text_buf);
                     while (likes_txt && *likes_txt == ' ') likes_txt++;
-                    snprintf(c->likes, sizeof(c->likes), "%s", (likes_txt && likes_txt[0]) ? likes_txt : "1");
+                    snprintf(c->likes, sizeof(c->likes), "%s", (likes_txt && likes_txt[0]) ? likes_txt : "0");
                     (*count)++;
                     return;
                 }
@@ -3151,6 +3210,7 @@ InnerTubeStatus innertube_get_comments(AuthSession *session,
     if (out_channel && channel_sz > 0) out_channel[0] = '\0';
     if (out_avatar_url && avatar_sz > 0) out_avatar_url[0] = '\0';
     memset(&s_last_video_channel, 0, sizeof(s_last_video_channel));
+    memset(&s_last_counts, 0, sizeof(s_last_counts));
 
     const char *safe_gl = sanitize_innertube_gl(gl);
 
@@ -3200,6 +3260,7 @@ InnerTubeStatus innertube_get_comments(AuthSession *session,
     }
     vt_log(VT_LOG_INFO, "[InnerTube] /next related=%u first_duration=%u",
            s_last_related_count, s_last_related_count ? s_last_related[0].duration : 0);
+    read_counts(root);
     walk_next_metadata(root, 0, out_channel, channel_sz,
                        out_avatar_url, avatar_sz,
                        cont_token, sizeof(cont_token),
@@ -3243,14 +3304,15 @@ InnerTubeStatus innertube_get_comments(AuthSession *session,
         }
     }
 
-    vt_log(VT_LOG_INFO, "[InnerTube] /next video=%s canal='%s' id=%s handle=%s subs='%s' avatar=%s comments=%u",
+    vt_log(VT_LOG_INFO, "[InnerTube] /next video=%s canal='%s' id=%s handle=%s subs='%s' avatar=%s comments=%u"
+           " (likes '%s', comments '%s')",
            video_id,
            (out_channel && out_channel[0]) ? out_channel : "",
            s_last_video_channel.channel_id,
            s_last_video_channel.handle,
            s_last_video_channel.subscribers,
            (out_avatar_url && out_avatar_url[0]) ? "si" : "no",
-           *out_count);
+           *out_count, s_last_counts.likes, s_last_counts.comments);
     return IT_OK;
 }
 

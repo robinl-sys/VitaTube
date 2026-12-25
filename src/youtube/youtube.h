@@ -28,6 +28,13 @@ typedef struct YoutubeComment {
     char likes[24];
 } YoutubeComment;
 
+/* Of a video, as YouTube writes them; empty where it does not show them. */
+typedef struct YoutubeCounts {
+    char likes[24];
+    char likes_with_own[24];        /* if the account likes the video */
+    char comments[24];
+} YoutubeCounts;
+
 #define YOUTUBE_MAX_CAPTION_TRACKS 48
 #define YOUTUBE_MAX_SUBTITLE_CUES  1500
 
@@ -140,6 +147,7 @@ int youtube_get_comments(const char *video_id,
                          char *out_avatar_url, unsigned int avatar_sz,
                          YoutubeComment *out_comments, unsigned int max_comments);
 void youtube_get_last_video_channel(YoutubeChannelBrief *out);
+void youtube_get_last_counts(YoutubeCounts *out);
 int youtube_get_channel_page(const char *channel_id, const char *channel_name,
                              YoutubeChannelPage *out_page);
 void youtube_mark_video_watched(const char *video_id);

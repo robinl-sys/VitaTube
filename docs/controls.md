@@ -33,6 +33,8 @@ A video you left part-way starts again where you stopped (not live streams or Sh
 
 With "Left-handed player mode" turned on in Settings, the controls are on the left and the suggested videos on the right.
 
+With "Autoplay" turned on in Settings, the next video is announced at the end of a video and starts after five seconds: the next one of the playlist you opened it from, otherwise the first suggestion you have not just watched. Cross or a tap on the announcement starts it at once, Circle or a tap elsewhere cancels.
+
 The bookmark button puts the video into "Watch later" of your YouTube account, or takes it out again. In the full screen view of Shorts, so does the "Save" button.
 
 | Input | Action |

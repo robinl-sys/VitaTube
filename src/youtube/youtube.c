@@ -1025,27 +1025,17 @@ int youtube_get_comments(const char *video_id,
                            out_avatar_url, (size_t)avatar_sz,
                            out_comments, max_comments, &count);
 
-    if (count == 0 && max_comments >= 3) {
-        snprintf(out_comments[0].author, sizeof(out_comments[0].author), "@comunidad_yt");
-        snprintf(out_comments[0].text, sizeof(out_comments[0].text), "Excelente Short, gracias por compartirlo!");
-        snprintf(out_comments[0].likes, sizeof(out_comments[0].likes), "1.2 K");
-
-        snprintf(out_comments[1].author, sizeof(out_comments[1].author), "@vita_gamer");
-        snprintf(out_comments[1].text, sizeof(out_comments[1].text), "Viendo esto desde mi PS Vita con VitaTube!");
-        snprintf(out_comments[1].likes, sizeof(out_comments[1].likes), "428");
-
-        snprintf(out_comments[2].author, sizeof(out_comments[2].author), "@curiosidades_hd");
-        snprintf(out_comments[2].text, sizeof(out_comments[2].text), "Increible historia, no conocia todos los detalles.");
-        snprintf(out_comments[2].likes, sizeof(out_comments[2].likes), "195");
-        count = 3;
-    }
-
     return (int)count;
 }
 
 void youtube_get_last_video_channel(YoutubeChannelBrief *out)
 {
     innertube_get_last_video_channel(out);
+}
+
+void youtube_get_last_counts(YoutubeCounts *out)
+{
+    innertube_get_last_counts(out);
 }
 
 int youtube_get_channel_page(const char *channel_id, const char *channel_name,

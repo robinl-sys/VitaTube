@@ -173,6 +173,7 @@ InnerTubeStatus innertube_get_comments(AuthSession *session,
 /* Devuelve la informacion breve del canal del ultimo /next (ID, nombre, @handle, suscriptores, avatar). */
 unsigned int innertube_get_last_related(YoutubeVideo *out, unsigned int capacity);
 void innertube_get_last_video_channel(YoutubeChannelBrief *out);
+void innertube_get_last_counts(YoutubeCounts *out);
 
 /*
  * Carga la pagina completa de un canal de YouTube desde InnerTube:
