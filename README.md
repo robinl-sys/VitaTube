@@ -22,7 +22,7 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - Home, Trending, Subscriptions, Shorts, search with suggestions, comments and channel pages
 - Hardware-accelerated playback up to 720p at 60 fps, including live streams
 - Shorts in a normal view or rotated to fill the whole screen
-- Google sign-in with a code you enter on your phone or PC; watch history is synced to your account
+- Google sign-in with a code you enter on your phone or PC; subscriptions, likes, Watch later and watch history are those of your account
 - Buttons and touch controls
 - Videos resume where you left them
 - Interface in English, German, Spanish, Portuguese, French, Italian, Russian and Japanese
@@ -34,8 +34,9 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - A region setting for Trending and the signed-out Home feed
 - Confirm and back buttons follow the console's setting (relevant for Japanese consoles)
 - Thumbnails are cached on the memory card
-- A redesigned player with larger buttons, real suggested videos and a left-handed mode
-- Pages for your subscribed channels and your playlists
+- A redesigned player with larger buttons, real suggested videos, autoplay and a left-handed mode
+- Pages for your subscribed channels, with quick scrolling by letter, and for your playlists
+- Subscribing, liking and saving to Watch later change your YouTube account, not just the console
 - Lists to pick the region and display language from
 - Titles in Korean, Chinese, Thai, Arabic, Hebrew and Hindi, and with emoji
 - Settings in groups, a clock and a battery symbol
@@ -48,7 +49,7 @@ Download `VitaTube.vpk` from the [releases of this fork](https://github.com/robi
 
 1. Copy `VitaTube.vpk` to your Vita and install it with VitaShell.
 2. Connect the Vita to Wi-Fi and check that its date and time are correct.
-3. Start VitaTube. To sign in, open Settings and choose the Google account entry.
+3. Start VitaTube. To sign in, open Settings and choose "Account".
 
 ## Documentation
 
