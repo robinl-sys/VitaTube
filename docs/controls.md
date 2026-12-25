@@ -1,0 +1,47 @@
+# Controls
+
+The tables show the Western button layout. On consoles set to confirm with Circle, Cross and Circle are swapped.
+
+## Browsing
+
+| Input | Action |
+|---|---|
+| D-pad | Move between cards, the sidebar and settings |
+| Cross | Open a video or section, change a setting |
+| Circle | Close search results, go to the sidebar, go back to Home |
+| Square | Clear the watch history (in Library) |
+| Select | Open search |
+| Touch | Drag to scroll; tap a card once to select it and again to open it |
+| Rear touch pad | Drag to scroll (can be turned off in Settings) |
+
+## Search keyboard
+
+| Input | Action |
+|---|---|
+| Square | Delete a character |
+| Start | Search |
+| Circle | Cancel |
+
+## Video player
+
+| Input | Action |
+|---|---|
+| D-pad | Move between the progress bar, controls and related videos (10 s steps on the progress bar) |
+| Cross | Show the controls, pause or resume, activate the selected button |
+| Circle | Close a menu, or stop the video and go back |
+| Square | Show or hide the controls |
+| L / R | Skip 10 s back or forward |
+| Touch | Tap the video to pause; tap the progress bar, buttons or related videos |
+
+## Shorts
+
+| Input | Action |
+|---|---|
+| D-pad up / down | Previous or next Short (follows the rotation in full screen) |
+| D-pad left / right | Move between the sidebar and the action buttons |
+| Cross | Activate the selected button |
+| Square | Open or close comments |
+| L | Like |
+| R | Subscribe or unsubscribe |
+| Start, or L and R together | Switch between the normal view and full screen |
+| Select | In full screen, flip the rotation |

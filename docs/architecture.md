@@ -1,0 +1,45 @@
+# How it works
+
+```text
+vita2d interface (src/ui/)
+   ├── Sign-in (src/auth/)                       -->  Google OAuth 2.0 device flow
+   ├── Feeds, search, Shorts, comments           -->  YouTube InnerTube API
+   ├── History and watch time                    -->  youtube.com/api/stats/{playback,watchtime}
+   ├── Parallel HLS download and MPEG-TS muxer   -->  libcurl and OpenSSL
+   └── Playback (src/player/)                    -->  libmpv (GXM), FFmpeg, SceVideodec
+```
+
+## Account and data
+
+- Sign-in uses the OAuth 2.0 device flow, so no password is typed on the console. Access tokens are renewed automatically.
+- Metadata, feeds, comments and history sync go straight to YouTube InnerTube (`src/innertube/`).
+- Watched time is reported for videos, live streams and Shorts, so it shows up in the account's history on other devices.
+
+## Playback and performance
+
+- HLS manifests and segments are downloaded with libcurl over a 4 MB `sceNet` pool. H.264 video and AAC audio are interleaved by timestamp into MPEG-TS in real time and passed to libmpv through a `vts://` protocol.
+- Video is decoded in hardware (`hwdec=vita`) and drawn at 960x544.
+- Download and muxing threads run on core 2, leaving core 0 for rendering and core 1 for libmpv and audio.
+- The app uses a 192 MB heap, a 2 MB stack and the stock clocks (444 MHz CPU, 222 MHz GPU and bus, 166 MHz crossbar).
+- Live streams start at the live edge, at 480p and 30 fps for stability.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `CMakeLists.txt` | Build configuration (title ID `VTTB00001`) |
+| `src/main.c` | Entry point, heap, stack and clock settings |
+| `src/app.c` | Main loop, input and module lifecycle |
+| `src/audio.c` | Interface sound effects |
+| `src/i18n.c` | Translations |
+| `src/log.c` | Log files and debugnet output |
+| `src/auth/auth.c` | Google sign-in and token storage |
+| `src/innertube/innertube.c` | InnerTube client |
+| `src/ui/home.c` | Screens, touch and button handling, Shorts and player interface |
+| `src/ui/text.c` | Text rendering |
+| `src/youtube/youtube.c` | Settings, catalogue, subscriptions, ratings, streams and thumbnail cache |
+| `src/youtube/history.c` | Local watch history |
+| `src/network/http.c` | HTTP client, parallel HLS download and MPEG-TS muxer |
+| `src/player/video_player.c` | libmpv player |
+| `assets/` | Icon, LiveArea files, button icons and fonts |
+| `build/vita-media/` | Prebuilt libmpv, FFmpeg and Jansson |
