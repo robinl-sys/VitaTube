@@ -35,6 +35,7 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - Confirm and back buttons follow the console's setting (relevant for Japanese consoles)
 - Thumbnails are cached on the memory card
 - A redesigned player with larger buttons, real suggested videos, autoplay and a left-handed mode
+- A search screen with a phone-like keyboard for each language, within reach of the thumb on the right or on the left
 - Pages for your subscribed channels, with quick scrolling by letter, and for your playlists
 - Subscribing, liking and saving to Watch later change your YouTube account, not just the console
 - Lists to pick the region and display language from

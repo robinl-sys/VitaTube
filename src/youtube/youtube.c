@@ -20,6 +20,7 @@ static AuthSession s_oauth_session;
 static unsigned int max_quality = 720;
 static int autoplay_enabled = 1;
 static int left_handed = 0;
+static int left_keyboard = 0;
 static int rear_touch_enabled = 1;
 static int clock_24h = -1;       /* -1: as the console is set */
 
@@ -431,6 +432,8 @@ static void load_config(void)
             if (sscanf(line + 12, "%d", &l) == 1) {
                 left_handed = (l != 0);
             }
+        } else if (strncmp(line, "left_keyboard=", 14) == 0) {
+            left_keyboard = atoi(line + 14) != 0;
         } else if (strncmp(line, "clock=", 6) == 0) {
             int hours = 0;
             if (sscanf(line + 6, "%d", &hours) == 1 && (hours == 12 || hours == 24)) {
@@ -1337,6 +1340,16 @@ void youtube_toggle_left_handed(void)
     left_handed = !left_handed;
 }
 
+int youtube_left_keyboard(void)
+{
+    return left_keyboard;
+}
+
+void youtube_toggle_left_keyboard(void)
+{
+    left_keyboard = !left_keyboard;
+}
+
 unsigned int youtube_get_related(YoutubeVideo *out, unsigned int capacity)
 {
     return innertube_get_last_related(out, capacity);
@@ -1357,6 +1370,7 @@ void youtube_save_config(void)
     fprintf(file, "autoplay=%d\n", autoplay_enabled ? 1 : 0);
     fprintf(file, "rear_touch=%d\n", rear_touch_enabled);
     fprintf(file, "left_handed=%d\n", left_handed);
+    fprintf(file, "left_keyboard=%d\n", left_keyboard);
     if (clock_24h >= 0) fprintf(file, "clock=%d\n", clock_24h ? 24 : 12);
     fprintf(file, "lang=%s\n", i18n_get_mode_code());
     fclose(file);

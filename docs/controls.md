@@ -6,7 +6,7 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 
 | Input | Action |
 |---|---|
-| D-pad | Move between cards, the sidebar and settings |
+| D-pad | Move between cards, the sidebar, your picture, the search bar (Up from the first row, or Right from the picture) and settings |
 | Cross | Open a video or section, change a setting |
 | Circle | Close search results, go from a playlist back to the playlists, go to the sidebar, go back to Home |
 | Square | Clear the watch history (in Library) |
@@ -17,13 +17,20 @@ The tables show the Western button layout. On consoles set to confirm with Circl
 
 In Settings, the groups are on the left and their entries on the right: Right or Cross goes into a group, Left or Circle back out. "Account" opens the account window directly.
 
-## Search keyboard
+## Search
+
+The keyboard is laid out like the one of a phone in the display language: QWERTZ with umlauts in German, AZERTY in French, Cyrillic in Russian (with a key for Latin letters). "?123" shows symbols and accented letters. Japanese is typed in Latin letters; the suggestions are Japanese.
+
+The keyboard is on the right, with suggestions or your latest searches beside it. "Search keyboard on the left" in Settings swaps the two. Below are recommended videos and the ones you watched last.
 
 | Input | Action |
 |---|---|
+| D-pad | Move between the keys, the searches and the videos |
+| Cross | Type the key, start the search, open the video |
 | Square | Delete a character |
 | Start | Search |
 | Circle | Cancel |
+| Touch | Tap a key, search or video; hold backspace to keep deleting; drag a row of videos sideways, or the page up and down |
 
 ## Video player
 

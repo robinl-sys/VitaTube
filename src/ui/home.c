@@ -59,6 +59,8 @@
 #define SIDEBAR_ITEMS 8
 /* The account picture above them. It opens the account window, not a page. */
 #define SIDEBAR_ACCOUNT SIDEBAR_ITEMS
+/* The search bar beside the picture, reached from there or from the first row. */
+#define SIDEBAR_SEARCH (SIDEBAR_ITEMS + 1)
 #define ONLINE_VIDEO_CAPACITY 96
 #define FEED_FETCH_CAPACITY 24
 #define THUMBNAIL_BUFFER_SIZE 131072
@@ -226,7 +228,7 @@ enum { SETTINGS_PLAYBACK, SETTINGS_REGION, SETTINGS_ACCOUNT, SETTINGS_CONTROLS, 
 typedef enum {
     SETTING_QUALITY, SETTING_AUTOPLAY,
     SETTING_LANGUAGE, SETTING_REGION, SETTING_CLOCK,
-    SETTING_LEFT_HANDED, SETTING_REAR_TOUCH
+    SETTING_LEFT_HANDED, SETTING_LEFT_KEYBOARD, SETTING_REAR_TOUCH
 } Setting;
 static const struct {
     I18nStrId title;
@@ -236,7 +238,7 @@ static const struct {
     { STR_SET_CAT_PLAYBACK, 2, { SETTING_QUALITY, SETTING_AUTOPLAY } },
     { STR_SET_CAT_REGION, 3, { SETTING_LANGUAGE, SETTING_REGION, SETTING_CLOCK } },
     { STR_SET_CAT_ACCOUNT, 0, { 0 } },      /* opens the account window */
-    { STR_SET_CAT_CONTROLS, 2, { SETTING_LEFT_HANDED, SETTING_REAR_TOUCH } },
+    { STR_SET_CAT_CONTROLS, 3, { SETTING_LEFT_HANDED, SETTING_LEFT_KEYBOARD, SETTING_REAR_TOUCH } },
 };
 static unsigned int settings_group = 0;
 static unsigned int selected_setting = 0;
@@ -599,24 +601,10 @@ static unsigned int recent_search_count = 0;
 static unsigned int search_section = SEARCH_SECTION_KEYBOARD;
 static unsigned int search_history_selected = 0;
 static unsigned int search_carousel_selected = 0;
-static unsigned int search_rec_scroll = 0;
 static unsigned int search_watch_selected = 0;
-static unsigned int search_watch_scroll = 0;
 static unsigned int search_symbols_mode = 0;
-
-static const char *search_keys_abc[4][8] = {
-    { "A", "B", "C", "D", "E", "F", "G", "DEL" },
-    { "H", "I", "J", "K", "L", "M", "N", "&123" },
-    { "\xC3\x91", "O", "P", "Q", "R", "S", "T", "." },
-    { "U", "V", "W", "X", "Y", "Z", "-", "/" }
-};
-
-static const char *search_keys_123[4][8] = {
-    { "1", "2", "3", "4", "5", "6", "7", "DEL" },
-    { "8", "9", "0", "!", "?", ":", ",", "ABC" },
-    { "(", ")", "+", "=", "\"", "'", "@", "." },
-    { "[", "]", "{", "}", "_", "*", "-", "/" }
-};
+static unsigned int search_shift = 0;           /* for the next letter only */
+static unsigned int search_latin_keys = 0;      /* Latin letters although the language has its own */
 
 static volatile int suggestions_worker_state = 0;
 static int suggestions_thread = -1;
@@ -2410,6 +2398,18 @@ static unsigned int sidebar_current(void)
     return active_view;
 }
 
+static void enter_sidebar(void)
+{
+    sidebar_active = 1;
+    if (selected_sidebar == SIDEBAR_SEARCH) selected_sidebar = sidebar_current();
+}
+
+/* The Shorts page has no search bar. */
+static int has_search_bar(void)
+{
+    return active_view != 1 || search_results_active;
+}
+
 static void open_player_for_video(const YoutubeVideo *video)
 {
     /* lists mix in channel cards, which have no stream to play */
@@ -3553,36 +3553,14 @@ static void keyboard_backspace(void)
 {
     size_t len = strlen(keyboard_text);
     if (len == 0) return;
-    if ((unsigned char)keyboard_text[len - 1] >= 0x80 && (unsigned char)keyboard_text[len - 1] <= 0xBF) {
-        if (len >= 2) {
-            keyboard_text[len - 2] = 0;
-            return;
-        }
-    }
-    keyboard_text[len - 1] = 0;
+    do --len; while (len > 0 && ((unsigned char)keyboard_text[len] & 0xC0) == 0x80);
+    keyboard_text[len] = 0;
 }
 
-static void append_search_key_lowercase(const char *k)
+static void keyboard_append(const char *text)
 {
-    if (!k || !k[0]) return;
-    size_t cur_len = strlen(keyboard_text);
-    /* Convertir letra Ñ (UTF-8 C3 91) a ñ (C3 B1) y A-Z a a-z */
-    if ((unsigned char)k[0] == 0xC3 && (unsigned char)k[1] == 0x91) {
-        if (cur_len + 2 < sizeof(keyboard_text)) {
-            keyboard_text[cur_len] = (char)0xC3;
-            keyboard_text[cur_len + 1] = (char)0xB1;
-            keyboard_text[cur_len + 2] = '\0';
-        }
-        return;
-    }
-    size_t klen = strlen(k);
-    if (cur_len + klen >= sizeof(keyboard_text)) return;
-    for (size_t i = 0; i < klen; i++) {
-        unsigned char c = (unsigned char)k[i];
-        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
-        keyboard_text[cur_len + i] = (char)c;
-    }
-    keyboard_text[cur_len + klen] = '\0';
+    size_t used = strlen(keyboard_text), length = strlen(text);
+    if (used + length < sizeof(keyboard_text)) memcpy(keyboard_text + used, text, length + 1);
 }
 
 static float measure_text_width_with_spaces(float scale, const char *s)
@@ -3595,6 +3573,8 @@ static float measure_text_width_with_spaces(float scale, const char *s)
     float w = w_all - w_bar;
     return (w > 0.0f) ? w : 0.0f;
 }
+
+static void reset_search_scroll(void);
 
 static void open_search_dialog(void)
 {
@@ -3611,7 +3591,7 @@ static void open_search_dialog(void)
     }
 
     keyboard_text[0] = 0;
-    keyboard_row = 0;
+    keyboard_row = 1;    /* the first letter, below the digits */
     keyboard_column = 0;
     keyboard_shift = 0;
     keyboard_touch_latched = 0;
@@ -3620,10 +3600,11 @@ static void open_search_dialog(void)
     search_section = SEARCH_SECTION_KEYBOARD;
     search_history_selected = 0;
     search_carousel_selected = 0;
-    search_rec_scroll = 0;
     search_watch_selected = 0;
-    search_watch_scroll = 0;
+    reset_search_scroll();
     search_symbols_mode = 0;
+    search_shift = 0;
+    search_latin_keys = 0;
     live_suggestions_count = 0;
     suggestions_last_fetched[0] = 0;
     suggestions_query[0] = 0;
@@ -3808,6 +3789,7 @@ static void keyboard_confirm(void)
         }
     }
     keyboard_active = 0;
+    sidebar_active = 0;
     active_view = 0;
     selected_row = 0;
     selected_column = 0;
@@ -4713,11 +4695,6 @@ static void draw_history_icon(float cx, float cy, float r, unsigned int color)
     draw_ui_icon(UI_ICON_HISTORIAL, cx, cy, 15.0f, color);
 }
 
-static void draw_backspace_icon(float cx, float cy, unsigned int color)
-{
-    draw_ui_icon(UI_ICON_BORRAR_LINEAS, cx, cy, 18.0f, color);
-}
-
 static unsigned int get_search_recommended_count(void)
 {
     if (online_video_count > 0) return online_video_count > 12 ? 12 : online_video_count;
@@ -4743,87 +4720,308 @@ static const YoutubeVideo *get_search_recommended_item(unsigned int idx, vita2d_
     return NULL;
 }
 
-static void draw_search_shelf_row(const char *heading, float title_y, int is_watch_again,
-                                  int is_row_focused, unsigned int sel_idx, unsigned int scroll_off)
+/* The search screen is one page: the keyboard with the searches beside it, and
+ * two rows of videos below. The page scrolls up and down, the rows sideways.
+ * Drawing, buttons and touch all take their places from here. */
+#define SEARCH_MARGIN 24.0f
+#define SEARCH_BOTTOM 508.0f            /* the key hints are below */
+#define SEARCH_TOP 14.0f
+#define SEARCH_KEY_H 42.0f
+#define SEARCH_KEY_PITCH_Y 46.0f
+#define SEARCH_KEY_GAP 4.0f
+#define SEARCH_KEYS_W 560.0f
+#define SEARCH_KEYS_EDGE 16.0f          /* from the side of the screen */
+#define SEARCH_LIST_W 340.0f
+#define SEARCH_LIST_TOP 56.0f
+#define SEARCH_LIST_PITCH 37.0f
+#define SEARCH_LIST_H 34.0f
+#define SEARCH_LIST_MAX 5
+#define SEARCH_ROW_TOP 280.0f           /* the pictures of the first row */
+#define SEARCH_ROW_PITCH 196.0f
+#define SEARCH_CARD_W 208.0f
+#define SEARCH_CARD_H 117.0f
+#define SEARCH_CARD_PITCH 222.0f
+#define SEARCH_CARD_TEXT_H 40.0f
+#define SEARCH_ROW_MAX 12
+#define SEARCH_KEY_ROWS 5
+#define SEARCH_SHIFT_ROW 3              /* shift, letters, backspace */
+#define SEARCH_BUTTON_ROW 4             /* the one with the space bar */
+
+enum { SEARCH_ROW_RECOMMENDED, SEARCH_ROW_WATCH_AGAIN, SEARCH_ROWS };
+
+typedef struct { float pos, target, velocity; } SearchScroll;
+static SearchScroll search_page, search_rows[SEARCH_ROWS];
+
+static void reset_search_scroll(void)
 {
-    draw_text(34.0f, title_y, RGBA8(255, 255, 255, 255), 0.78f, heading);
+    memset(&search_page, 0, sizeof(search_page));
+    memset(search_rows, 0, sizeof(search_rows));
+}
 
-    unsigned int total = is_watch_again ? history_count() : get_search_recommended_count();
-    if (total > 12) total = 12;
+static float search_keys_x(void)
+{
+    return youtube_left_keyboard() ? SEARCH_KEYS_EDGE : 960.0f - SEARCH_KEYS_EDGE - SEARCH_KEYS_W;
+}
 
-    float cy = title_y + 14.0f;
-    float cw = 274.0f;
-    float ch = 154.0f;
+static float search_list_x(void)
+{
+    return youtube_left_keyboard() ? 960.0f - SEARCH_MARGIN - SEARCH_LIST_W : SEARCH_MARGIN;
+}
 
-    if (total == 0) {
-        draw_text(34.0f, cy + 40.0f, RGBA8(145, 148, 158, 255), 0.56f,
-                  is_watch_again ? i18n_str(STR_SEARCH_NO_HISTORY) : i18n_str(STR_SEARCH_LOADING_REC));
-        return;
+/* The letters as on a phone set to the language, and the accented ones that go
+ * on the page of symbols. A row is as wide as `units` keys. */
+typedef struct { const char *letters[3], *accents; unsigned int units; } SearchLayout;
+
+static const SearchLayout search_layouts[I18N_LANG_COUNT] = {
+    [I18N_LANG_ES] = { { "qwertyuiop", "asdfghjklñ", "zxcvbnm" }, "áéíóúü¿¡", 10 },
+    [I18N_LANG_EN] = { { "qwertyuiop", "asdfghjkl", "zxcvbnm" }, "éñçäöü", 10 },
+    [I18N_LANG_PT] = { { "qwertyuiop", "asdfghjklç", "zxcvbnm" }, "ãõáéíóúê", 10 },
+    [I18N_LANG_FR] = { { "azertyuiop", "qsdfghjklm", "wxcvbn'" }, "éèàçùêôî", 10 },
+    [I18N_LANG_DE] = { { "qwertzuiopü", "asdfghjklöä", "yxcvbnmß" }, "éèàç", 11 },
+    [I18N_LANG_IT] = { { "qwertyuiop", "asdfghjkl", "zxcvbnm" }, "àèéìòù", 10 },
+    [I18N_LANG_RU] = { { "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю" }, "ё№", 12 },
+    [I18N_LANG_JA] = { { "qwertyuiop", "asdfghjkl", "zxcvbnm" }, "", 10 }
+};
+
+typedef enum {
+    SEARCH_KEY_TEXT, SEARCH_KEY_SHIFT, SEARCH_KEY_BACKSPACE, SEARCH_KEY_PAGE,
+    SEARCH_KEY_ALPHABET, SEARCH_KEY_SPACE, SEARCH_KEY_GO
+} SearchKeyKind;
+
+typedef struct {
+    SearchKeyKind kind;
+    char text[8];
+    PlayerRect rect;
+} SearchKey;
+
+static unsigned int utf8_length(const char *text)
+{
+    unsigned int n = 0;
+    for (; *text; ++text) n += ((unsigned char)*text & 0xC0) != 0x80;
+    return n;
+}
+
+/* The capital of a letter with two bytes: Latin-1 and Cyrillic. */
+static void utf8_capital(char *text)
+{
+    unsigned char *c = (unsigned char *)text;
+    if (c[0] >= 'a' && c[0] <= 'z') c[0] -= 32;
+    else if (c[0] == 0xC3 && c[1] >= 0xA0) c[1] -= 32;
+    else if (c[0] == 0xD0 && c[1] >= 0xB0) c[1] -= 32;
+    else if (c[0] == 0xD1 && c[1] < 0x90) { c[0] = 0xD0; c[1] += 32; }
+}
+
+static int search_has_own_alphabet(void)
+{
+    return i18n_get_lang() == I18N_LANG_RU;
+}
+
+static const SearchLayout *search_layout(void)
+{
+    return &search_layouts[search_latin_keys ? I18N_LANG_EN : i18n_get_lang()];
+}
+
+static const char *search_row_letters(unsigned int row)
+{
+    static const char *symbols[2] = { "@#&_-()+=%", "*\"':;!?/[]" };
+    if (row == 0) return "1234567890";
+    if (!search_symbols_mode) return search_layout()->letters[row - 1];
+    return row < SEARCH_SHIFT_ROW ? symbols[row - 1] : search_layouts[i18n_get_lang()].accents;
+}
+
+static unsigned int search_key_columns(unsigned int row)
+{
+    if (row == SEARCH_BUTTON_ROW) return search_has_own_alphabet() ? 6 : 5;
+    unsigned int letters = utf8_length(search_row_letters(row));
+    if (row == SEARCH_SHIFT_ROW) letters += search_symbols_mode ? 1 : 2;
+    return letters;
+}
+
+static SearchKey search_key(unsigned int row, unsigned int column)
+{
+    SearchKey key = { SEARCH_KEY_TEXT, "", { 0.0f, 0.0f, 0.0f, 0.0f } };
+    const unsigned int columns = search_key_columns(row);
+    float x, w;
+
+    if (row == SEARCH_BUTTON_ROW) {
+        static const SearchKeyKind kinds[6] = {
+            SEARCH_KEY_PAGE, SEARCH_KEY_ALPHABET, SEARCH_KEY_TEXT, SEARCH_KEY_SPACE, SEARCH_KEY_TEXT, SEARCH_KEY_GO
+        };
+        static const float widths[6] = { 84.0f, 56.0f, 56.0f, 0.0f, 56.0f, 100.0f };
+        const unsigned int skipped = columns == 6 ? 6 : 1;      /* without the key for the alphabet */
+        const float space = SEARCH_KEYS_W - 296.0f - (columns == 6 ? 56.0f : 0.0f);
+        unsigned int at = 0;
+        x = 0.0f;
+        for (unsigned int i = 0; ; ++at) {
+            if (at == skipped) continue;
+            w = widths[at] > 0.0f ? widths[at] : space;
+            if (i++ == column) break;
+            x += w;
+        }
+        key.kind = kinds[at];
+        if (key.kind == SEARCH_KEY_TEXT) strcpy(key.text, at == 2 ? "," : ".");
+        else if (key.kind == SEARCH_KEY_SPACE) strcpy(key.text, " ");
+    } else {
+        const char *letters = search_row_letters(row);
+        const unsigned int count = utf8_length(letters);
+        const unsigned int shift = row == SEARCH_SHIFT_ROW && !search_symbols_mode;
+        const float unit = SEARCH_KEYS_W / (float)(row == 0 || search_symbols_mode ? 10 : search_layout()->units);
+        const float edge = unit * 1.5f;
+
+        if (shift && column == 0) {
+            key.kind = SEARCH_KEY_SHIFT;
+            x = 0.0f;
+            w = edge;
+        } else if (row == SEARCH_SHIFT_ROW && column == columns - 1) {
+            key.kind = SEARCH_KEY_BACKSPACE;
+            x = SEARCH_KEYS_W - edge;
+            w = edge;
+        } else {
+            unsigned int i = column - shift, n = 0;
+            const char *c = letters;
+            /* in the middle; beside a backspace alone, of what that leaves */
+            x = (SEARCH_KEYS_W - unit * (float)count) * 0.5f;
+            if (row == SEARCH_SHIFT_ROW && !shift) x -= edge * 0.5f;
+            x += unit * (float)i;
+            w = unit;
+            while (i > 0) {
+                ++c;
+                if (((unsigned char)*c & 0xC0) != 0x80) --i;
+            }
+            do key.text[n++] = *c++; while (((unsigned char)*c & 0xC0) == 0x80);
+            key.text[n] = 0;
+            if (search_shift && !search_symbols_mode && row > 0) utf8_capital(key.text);
+        }
+    }
+    key.rect.x = search_keys_x() + x;
+    key.rect.y = SEARCH_TOP + (float)row * SEARCH_KEY_PITCH_Y - search_page.pos;
+    key.rect.w = w - SEARCH_KEY_GAP;
+    key.rect.h = SEARCH_KEY_H;
+    return key;
+}
+
+/* Suggestions while something is typed, otherwise the latest searches. */
+static int search_shows_suggestions(void)
+{
+    return keyboard_text[0] != 0 && live_suggestions_count > 0;
+}
+
+static unsigned int search_list_count(void)
+{
+    unsigned int count = search_shows_suggestions() ? live_suggestions_count : recent_search_count;
+    return count > SEARCH_LIST_MAX ? SEARCH_LIST_MAX : count;
+}
+
+static const char *search_list_item(unsigned int i)
+{
+    return search_shows_suggestions() ? live_suggestions[i] : recent_searches[i];
+}
+
+static PlayerRect search_list_rect(unsigned int i)
+{
+    PlayerRect r = { search_list_x(), SEARCH_LIST_TOP + (float)i * SEARCH_LIST_PITCH - search_page.pos,
+                     SEARCH_LIST_W, SEARCH_LIST_H };
+    return r;
+}
+
+static unsigned int search_row_count(int row)
+{
+    unsigned int count = row == SEARCH_ROW_WATCH_AGAIN ? history_count() : get_search_recommended_count();
+    return count > SEARCH_ROW_MAX ? SEARCH_ROW_MAX : count;
+}
+
+static const YoutubeVideo *search_row_video(int row, unsigned int i, vita2d_texture **tex)
+{
+    const YoutubeVideo *v;
+    if (tex) *tex = NULL;
+    if (i >= search_row_count(row)) return NULL;
+    v = row == SEARCH_ROW_WATCH_AGAIN ? history_get(i) : get_search_recommended_item(i, tex);
+    if (v && tex && !*tex) *tex = find_history_card_texture(i, v);
+    return v;
+}
+
+static PlayerRect search_card_rect(int row, unsigned int i)
+{
+    PlayerRect r = { SEARCH_MARGIN + (float)i * SEARCH_CARD_PITCH - search_rows[row].pos,
+                     SEARCH_ROW_TOP + (float)row * SEARCH_ROW_PITCH - search_page.pos,
+                     SEARCH_CARD_W, SEARCH_CARD_H };
+    return r;
+}
+
+static float search_page_limit(void)
+{
+    return search_row_count(SEARCH_ROW_WATCH_AGAIN) == 0 ? 0.0f
+        : SEARCH_ROW_TOP + SEARCH_ROW_PITCH + SEARCH_CARD_H + SEARCH_CARD_TEXT_H + 8.0f - SEARCH_BOTTOM;
+}
+
+static float search_row_limit(int row)
+{
+    float limit = (float)search_row_count(row) * SEARCH_CARD_PITCH
+        - (SEARCH_CARD_PITCH - SEARCH_CARD_W) + 2.0f * SEARCH_MARGIN - 960.0f;
+    return limit > 0.0f ? limit : 0.0f;
+}
+
+static void draw_search_card(int row, unsigned int i, int focused)
+{
+    vita2d_texture *t = NULL;
+    const YoutubeVideo *v = search_row_video(row, i, &t);
+    const PlayerRect r = search_card_rect(row, i);
+    if (!v || r.x >= 960.0f || r.x + r.w <= 0.0f) return;
+
+    if (t) {
+        float tw = (float)vita2d_texture_get_width(t);
+        float th = (float)vita2d_texture_get_height(t);
+        vita2d_draw_texture_scale(t, r.x, r.y, tw > 0.0f ? r.w / tw : 1.0f,
+                                  th > 0.0f ? r.h / th : 1.0f);
+    } else {
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, 8.0f, RGBA8(32, 32, 32, 255));
+        draw_ui_icon(UI_ICON_PLAY, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 16.0f, RGBA8(130, 130, 130, 255));
+    }
+    draw_rounded_corner_mask(r.x, r.y, r.w, r.h, 8.0f, RGBA8(15, 15, 15, 255));
+    if (focused) {
+        draw_rounded_outline(r.x - 4.0f, r.y - 4.0f, r.w + 8.0f, r.h + 8.0f, 12.0f, 3.0f,
+                             RGBA8(255, 255, 255, 255));
     }
 
-    for (unsigned int k = 0; k < 4 && (scroll_off + k) < total; ++k) {
-        unsigned int idx = scroll_off + k;
-        float cx = 34.0f + (float)k * 294.0f;
-        if (cx >= 956.0f) break;
-
-        int is_peek = (k == 3);
-        int is_card_focused = (is_row_focused && !is_peek && sel_idx == idx);
-        if (is_card_focused) {
-            draw_rounded_outline(cx - 3.0f, cy - 3.0f, cw + 6.0f, ch + 6.0f, 12.0f, 2.5f,
-                                 RGBA8(255, 255, 255, 255));
-        }
-
-        const YoutubeVideo *v = NULL;
-        vita2d_texture *t = NULL;
-        if (is_watch_again) {
-            v = history_get(idx);
-            if (v) t = find_history_card_texture(idx, v);
-        } else {
-            v = get_search_recommended_item(idx, &t);
-            if (!t && v) t = find_history_card_texture(idx, v);
-        }
-
-        if (t) {
-            float tw = (float)vita2d_texture_get_width(t);
-            float th = (float)vita2d_texture_get_height(t);
-            vita2d_draw_texture_scale(t, cx, cy,
-                                      tw > 0.0f ? cw / tw : 1.0f,
-                                      th > 0.0f ? ch / th : 1.0f);
-        } else {
-            draw_rounded_rectangle(cx, cy, cw, ch, 8.0f, RGBA8(32, 32, 32, 255));
-            vita2d_draw_fill_circle(cx + cw * 0.5f, cy + ch * 0.5f, 18.0f, RGBA8(48, 48, 48, 255));
-            draw_ui_icon(UI_ICON_PLAY, cx + cw * 0.5f + 1.0f, cy + ch * 0.5f, 16.0f, RGBA8(130, 130, 130, 255));
-        }
-
-        draw_rounded_corner_mask(cx, cy, cw, ch, 8.0f, RGBA8(15, 15, 15, 255));
-        if (is_peek) continue;
-
-        if (v && v->is_live) {
-            float bw = 78.0f, b_h = 20.0f;
-            float bx = cx + cw - bw - 6.0f, b_y = cy + ch - b_h - 6.0f;
-            draw_rounded_rectangle(bx, b_y, bw, b_h, 4.0f, RGBA8(220, 10, 35, 255));
-            draw_ui_icon(UI_ICON_DIRECTO, bx + 12.0f, b_y + 10.0f, 14.0f, RGBA8(255, 255, 255, 255));
-            draw_text(bx + 22.0f, b_y + 14.5f, RGBA8(255, 255, 255, 255), 0.52f, i18n_str(STR_PLAYER_LIVE_BADGE));
-        } else if (v && v->duration > 0 && v->duration < 86400) {
-            char dur[16] = {0};
-            format_duration(v->duration, dur, sizeof(dur));
-            float tw = (float)text_width(0.44f, dur);
-            float bw = tw + 10.0f;
-            float b_h = 16.0f;
-            float bx = cx + cw - bw - 6.0f, b_y = cy + ch - b_h - 6.0f;
-            draw_rounded_rectangle(bx, b_y, bw, b_h, 3.5f, RGBA8(0, 0, 0, 225));
-            draw_text(bx + 5.0f, b_y + 12.0f, RGBA8(255, 255, 255, 255), 0.44f, dur);
-        }
-
-        const char *raw_title = (v && v->title[0]) ? v->title : "Video";
-        const char *raw_chan = (v && v->channel[0]) ? v->channel : "VitaTube";
-        char card_title[96];
-        char card_chan[64];
-        text_fit(0.62f, raw_title, cw - 6.0f, card_title, sizeof(card_title));
-        text_fit(0.50f, raw_chan, cw, card_chan, sizeof(card_chan));
-        draw_text(cx, cy + ch + 18.0f, RGBA8(255, 255, 255, 255), 0.62f, card_title);
-        draw_text(cx, cy + ch + 36.0f, RGBA8(160, 160, 160, 255), 0.50f, card_chan);
+    if (v->is_live) {
+        const char *label = i18n_str(STR_PLAYER_LIVE_BADGE);
+        float bw = (float)text_width(0.52f, label) + 30.0f;
+        float bx = r.x + r.w - bw - 6.0f, by = r.y + r.h - 26.0f;
+        draw_rounded_rectangle(bx, by, bw, 20.0f, 4.0f, RGBA8(220, 10, 35, 255));
+        draw_ui_icon(UI_ICON_DIRECTO, bx + 12.0f, by + 10.0f, 14.0f, RGBA8(255, 255, 255, 255));
+        draw_text(bx + 22.0f, by + 14.5f, RGBA8(255, 255, 255, 255), 0.52f, label);
+    } else if (v->duration > 0 && v->duration < 86400) {
+        char duration[16];
+        format_duration(v->duration, duration, sizeof(duration));
+        float bw = (float)text_width(0.44f, duration) + 10.0f;
+        float bx = r.x + r.w - bw - 6.0f, by = r.y + r.h - 22.0f;
+        draw_rounded_rectangle(bx, by, bw, 16.0f, 3.5f, RGBA8(0, 0, 0, 225));
+        draw_text(bx + 5.0f, by + 12.0f, RGBA8(255, 255, 255, 255), 0.44f, duration);
     }
+
+    char text[128];
+    text_fit(0.56f, v->title[0] ? v->title : "Video", r.w, text, sizeof(text));
+    draw_text(r.x, r.y + r.h + 19.0f, RGBA8(255, 255, 255, 255), 0.56f, text);
+    text_fit(0.48f, v->channel[0] ? v->channel : "VitaTube", r.w, text, sizeof(text));
+    draw_text(r.x, r.y + r.h + 36.0f, RGBA8(160, 160, 160, 255), 0.48f, text);
+}
+
+static void draw_search_row(int row)
+{
+    int again = row == SEARCH_ROW_WATCH_AGAIN;
+    unsigned int count = search_row_count(row);
+    float y = search_card_rect(row, 0).y;
+    if (y - 30.0f >= SEARCH_BOTTOM) return;
+
+    draw_text(SEARCH_MARGIN, y - 12.0f, RGBA8(255, 255, 255, 255), 0.72f,
+              i18n_str(again ? STR_SEARCH_WATCH_AGAIN : STR_SEARCH_RECOMMENDED));
+    if (count == 0) {
+        draw_text(SEARCH_MARGIN, y + 40.0f, RGBA8(145, 148, 158, 255), 0.56f,
+                  i18n_str(again ? STR_SEARCH_NO_HISTORY : STR_SEARCH_LOADING_REC));
+    }
+    int focused = search_section == (again ? SEARCH_SECTION_WATCH_AGAIN : SEARCH_SECTION_CAROUSEL);
+    unsigned int selected = again ? search_watch_selected : search_carousel_selected;
+    for (unsigned int i = 0; i < count; ++i) draw_search_card(row, i, focused && i == selected);
 }
 
 static void draw_search_input_pill(float px, float py, float pw)
@@ -4852,123 +5050,87 @@ static void draw_search_input_pill(float px, float py, float pw)
     }
 }
 
+static void draw_search_list(void)
+{
+    int suggestions = search_shows_suggestions();
+    unsigned int count = search_list_count();
+    for (unsigned int i = 0; i < count; ++i) {
+        const PlayerRect r = search_list_rect(i);
+        int focused = search_section == SEARCH_SECTION_HISTORY && search_history_selected == i;
+        unsigned int icon = focused ? RGBA8(15, 15, 15, 255) : RGBA8(160, 160, 160, 255);
+        char text[96];
+
+        if (focused) draw_rounded_rectangle(r.x, r.y, r.w, r.h, 17.0f, RGBA8(255, 255, 255, 255));
+        if (suggestions) draw_ui_icon(UI_ICON_BUSCAR, r.x + 20.0f, r.y + 17.0f, 14.0f, icon);
+        else draw_history_icon(r.x + 20.0f, r.y + 17.0f, 5.5f, icon);
+        text_fit(0.64f, search_list_item(i), r.w - 56.0f, text, sizeof(text));
+        draw_text(r.x + 40.0f, r.y + 24.0f,
+                  focused ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255), 0.64f, text);
+    }
+}
+
+static void draw_shift_icon(float cx, float cy, unsigned int color)
+{
+    for (int i = 0; i < 10; ++i) {
+        vita2d_draw_rectangle(cx - (float)i - 1.0f, cy - 10.0f + (float)i, 2.0f * (float)i + 2.0f, 1.0f, color);
+    }
+    vita2d_draw_rectangle(cx - 5.0f, cy, 10.0f, 9.0f, color);
+}
+
+static void draw_search_keys(void)
+{
+    for (unsigned int row = 0; row < SEARCH_KEY_ROWS; ++row) {
+        for (unsigned int column = 0; column < search_key_columns(row); ++column) {
+            const SearchKey key = search_key(row, column);
+            const PlayerRect r = key.rect;
+            const float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+            const int focused = search_section == SEARCH_SECTION_KEYBOARD &&
+                                keyboard_row == row && keyboard_column == column;
+            const int letter = key.kind == SEARCH_KEY_TEXT || key.kind == SEARCH_KEY_SPACE;
+            const unsigned int color = focused ? RGBA8(15, 15, 15, 255) : RGBA8(235, 235, 235, 255);
+            const char *label = key.text;
+            float scale = 0.88f;
+
+            draw_rounded_rectangle(r.x, r.y, r.w, r.h, 7.0f,
+                                   focused ? RGBA8(255, 255, 255, 255)
+                                   : key.kind == SEARCH_KEY_GO ? RGBA8(200, 35, 45, 255)
+                                   : letter && row > 0 ? RGBA8(58, 58, 64, 255) : RGBA8(34, 34, 38, 255));
+            if (key.kind == SEARCH_KEY_BACKSPACE) {
+                draw_ui_icon(UI_ICON_BORRAR_LINEAS, cx, cy, 24.0f, color);
+                continue;
+            }
+            if (key.kind == SEARCH_KEY_GO) {
+                draw_ui_icon(UI_ICON_BUSCAR, cx, cy, 22.0f, color);
+                continue;
+            }
+            if (key.kind == SEARCH_KEY_SHIFT) {
+                draw_shift_icon(cx, cy, search_shift && !focused ? RGBA8(255, 90, 100, 255)
+                                        : search_shift ? RGBA8(200, 35, 45, 255) : color);
+                continue;
+            }
+            if (key.kind != SEARCH_KEY_TEXT) {
+                scale = 0.62f;
+                if (key.kind == SEARCH_KEY_SPACE) label = i18n_str(STR_KEY_SPACE);
+                else if (key.kind == SEARCH_KEY_ALPHABET) label = search_latin_keys ? "РУ" : "EN";
+                else label = !search_symbols_mode ? "?123"
+                           : search_has_own_alphabet() && !search_latin_keys ? "АБВ" : "ABC";
+            }
+            draw_text(cx - (float)text_width(scale, label) * 0.5f, cy + (scale < 0.8f ? 7.0f : 9.0f),
+                      color, scale, label);
+        }
+    }
+}
+
 static void draw_search_view(void)
 {
     vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(15, 15, 15, 255));
+    draw_search_input_pill(search_list_x(), SEARCH_TOP - search_page.pos, SEARCH_LIST_W);
+    draw_search_list();
+    draw_search_keys();
+    for (int row = 0; row < SEARCH_ROWS; ++row) draw_search_row(row);
 
-    if (search_section == SEARCH_SECTION_WATCH_AGAIN) {
-        /* Vista desplazada hacia abajo: pildora Buscar arriba + "De las busquedas recomendadas" + "Ver de nuevo" */
-        draw_search_input_pill(34.0f, 12.0f, 280.0f);
-
-        draw_search_shelf_row(i18n_str(STR_SEARCH_RECOMMENDED), 68.0f, 0, 0,
-                              search_carousel_selected, search_rec_scroll);
-        draw_search_shelf_row(i18n_str(STR_SEARCH_WATCH_AGAIN), 296.0f, 1, 1,
-                              search_watch_selected, search_watch_scroll);
-
-        vita2d_draw_rectangle(0, 508, 960, 36, RGBA8(15, 15, 15, 238));
-        draw_text_with_buttons(34.0f, 530.0f, RGBA8(120, 120, 120, 255), 0.48f,
-                               i18n_str(STR_HINT_SEARCH_SCREEN));
-        return;
-    }
-
-    /* 1. Barra superior: Pildora Buscar con cursor exacto */
-    draw_search_input_pill(34.0f, 14.0f, 280.0f);
-
-    /* 2. Columna izquierda: Sugerencias si el usuario escribe, o historial si esta vacio */
-    int is_showing_suggestions = (keyboard_text[0] != 0 && live_suggestions_count > 0);
-    unsigned int item_count = is_showing_suggestions ? live_suggestions_count : recent_search_count;
-    if (item_count > 5) item_count = 5;
-
-    for (unsigned int i = 0; i < item_count; ++i) {
-        float hy = 58.0f + (float)i * 36.0f;
-        int is_hist_focused = (search_section == SEARCH_SECTION_HISTORY && search_history_selected == i);
-
-        if (is_hist_focused) {
-            draw_rounded_rectangle(34.0f, hy, 280.0f, 32.0f, 16.0f, RGBA8(255, 255, 255, 255));
-        }
-
-        unsigned int icon_color = is_hist_focused ? RGBA8(15, 15, 15, 255) : RGBA8(160, 160, 160, 255);
-        unsigned int text_color = is_hist_focused ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255);
-
-        if (is_showing_suggestions) {
-            draw_ui_icon(UI_ICON_BUSCAR, 50.0f, hy + 16.0f, 14.0f, icon_color);
-        } else {
-            draw_history_icon(50.0f, hy + 16.0f, 5.5f, icon_color);
-        }
-
-        const char *item_text = is_showing_suggestions ? live_suggestions[i] : recent_searches[i];
-        char hist_disp[36];
-        shorten_title(item_text, hist_disp, sizeof(hist_disp));
-        draw_text(66.0f, hy + 22.0f, text_color, 0.58f, hist_disp);
-    }
-
-    /* 3. Teclado Leanback (8 columnas x 4 filas) */
-    const char *(*keys)[8] = search_symbols_mode ? search_keys_123 : search_keys_abc;
-    for (unsigned int r = 0; r < 4; ++r) {
-        for (unsigned int c = 0; c < 8; ++c) {
-            float kx = 340.0f + (float)c * 40.0f;
-            float ky = 26.0f + (float)r * 38.0f;
-            int is_key_focused = (search_section == SEARCH_SECTION_KEYBOARD &&
-                                  keyboard_row == r && keyboard_column == c);
-            const char *k = keys[r][c];
-
-            if (is_key_focused) {
-                draw_rounded_rectangle(kx, ky, 34.0f, 32.0f, 6.0f, RGBA8(255, 255, 255, 255));
-            }
-
-            unsigned int k_color = is_key_focused ? RGBA8(15, 15, 15, 255) : RGBA8(230, 230, 230, 255);
-
-            if (strcmp(k, "DEL") == 0) {
-                draw_backspace_icon(kx + 17.0f, ky + 16.0f, k_color);
-            } else if (strcmp(k, "&123") == 0 || strcmp(k, "ABC") == 0) {
-                draw_text(kx + 3.0f, ky + 21.0f, k_color, 0.50f, k);
-            } else {
-                draw_text(kx + 11.0f, ky + 23.0f, k_color, 0.72f, k);
-            }
-        }
-    }
-
-    /* 4. Fila 4: Botones de accion [ESPACIO] [BORRAR] [BUSCAR] */
-    float by = 180.0f;
-    float bh = 32.0f;
-    float btn_x[3] = { 340.0f, 444.0f, 548.0f };
-    float btn_w[3] = { 96.0f, 96.0f, 112.0f };
-    const char *btn_labels[3] = {
-        i18n_str(STR_KEY_SPACE),
-        i18n_str(STR_KEY_DELETE),
-        i18n_str(STR_KEY_SEARCH)
-    };
-
-    for (unsigned int b = 0; b < 3; ++b) {
-        int is_btn_focused = (search_section == SEARCH_SECTION_KEYBOARD &&
-                              keyboard_row == 4 && keyboard_column == b);
-
-        if (is_btn_focused) {
-            draw_rounded_rectangle(btn_x[b], by, btn_w[b], bh, 6.0f, RGBA8(255, 255, 255, 255));
-        } else {
-            draw_rounded_rectangle(btn_x[b], by, btn_w[b], bh, 6.0f, RGBA8(38, 38, 38, 255));
-        }
-
-        unsigned int b_color = is_btn_focused ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255);
-        float lw = (float)text_width(0.56f, btn_labels[b]);
-        float tx_off = (btn_w[b] - lw) * 0.5f;
-        if (tx_off < 4.0f) tx_off = 4.0f;
-        draw_text(btn_x[b] + tx_off, by + 22.0f, b_color, 0.56f, btn_labels[b]);
-    }
-
-    /* 5. Fila 1 inferior: "De las busquedas recomendadas" (con miniaturas reales) */
-    draw_search_shelf_row(i18n_str(STR_SEARCH_RECOMMENDED), 246.0f, 0,
-                          (search_section == SEARCH_SECTION_CAROUSEL),
-                          search_carousel_selected, search_rec_scroll);
-
-    /* Asomo sutil del titulo de la fila 2 "Ver de nuevo" debajo si hay historial */
-    if (history_count() > 0) {
-        draw_text(34.0f, 496.0f, RGBA8(155, 158, 168, 255), 0.66f, i18n_str(STR_SEARCH_WATCH_AGAIN));
-    }
-
-    /* 6. Barra inferior con atajos de botones */
-    vita2d_draw_rectangle(0, 508, 960, 36, RGBA8(15, 15, 15, 238));
-    draw_text_with_buttons(34.0f, 530.0f, RGBA8(120, 120, 120, 255), 0.48f,
+    vita2d_draw_rectangle(0, SEARCH_BOTTOM, 960, 544.0f - SEARCH_BOTTOM, RGBA8(15, 15, 15, 255));
+    draw_text_with_buttons(SEARCH_MARGIN, 530.0f, RGBA8(120, 120, 120, 255), 0.48f,
                            i18n_str(STR_HINT_SEARCH_SCREEN));
 }
 
@@ -6169,6 +6331,9 @@ static void change_setting(Setting setting)
     case SETTING_LEFT_HANDED:
         youtube_toggle_left_handed();
         break;
+    case SETTING_LEFT_KEYBOARD:
+        youtube_toggle_left_keyboard();
+        break;
     case SETTING_REAR_TOUCH:
         youtube_toggle_rear_touch();
         break;
@@ -6202,7 +6367,7 @@ static unsigned int settings_buttons(unsigned int pressed)
         *selected = (*selected + 1) % count;
     } else if (pressed & SCE_CTRL_LEFT) {
         if (settings_in_group) settings_in_group = 0;
-        else sidebar_active = 1;
+        else enter_sidebar();
     } else if ((pressed & SCE_CTRL_RIGHT) && !settings_in_group &&
                settings_groups[settings_group].count) {
         settings_in_group = 1;
@@ -6229,6 +6394,358 @@ static void settings_tap(int x, int y)
         settings_in_group = 1;
         selected_setting = (unsigned int)row;
         change_setting(settings_groups[settings_group].settings[row]);
+    }
+}
+
+static int in_rect(const PlayerRect *r, float x, float y)
+{
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+static void search_press_key(unsigned int row, unsigned int column)
+{
+    const SearchKey key = search_key(row, column);
+    search_section = SEARCH_SECTION_KEYBOARD;
+    keyboard_row = row;
+    keyboard_column = column;
+    switch (key.kind) {
+    case SEARCH_KEY_TEXT:
+    case SEARCH_KEY_SPACE:
+        keyboard_append(key.text);
+        search_shift = 0;
+        break;
+    case SEARCH_KEY_SHIFT:
+        search_shift = !search_shift;
+        break;
+    case SEARCH_KEY_BACKSPACE:
+        keyboard_backspace();
+        break;
+    case SEARCH_KEY_PAGE:
+        search_symbols_mode = !search_symbols_mode;
+        search_shift = 0;
+        break;
+    case SEARCH_KEY_ALPHABET:
+        search_latin_keys = !search_latin_keys;
+        search_symbols_mode = 0;
+        break;
+    case SEARCH_KEY_GO:
+        if (keyboard_text[0] != 0) keyboard_confirm();
+        break;
+    }
+}
+
+static void search_choose_item(unsigned int i)
+{
+    if (i >= search_list_count()) return;
+    audio_play_select();
+    snprintf(keyboard_text, sizeof(keyboard_text), "%s", search_list_item(i));
+    keyboard_confirm();
+}
+
+static void search_open_card(int row, unsigned int i)
+{
+    const YoutubeVideo *video = search_row_video(row, i, NULL);
+    if (!video) return;
+    audio_play_select();
+    keyboard_active = 0;
+    open_player_for_video(video);
+    status_message = i18n_str(STR_CONSULTING_STREAMS);
+}
+
+static int search_focus_row(void)
+{
+    return search_section == SEARCH_SECTION_CAROUSEL ? SEARCH_ROW_RECOMMENDED
+         : search_section == SEARCH_SECTION_WATCH_AGAIN ? SEARCH_ROW_WATCH_AGAIN : -1;
+}
+
+/* Selects a card and scrolls it into view, with a bit of its neighbour. */
+static void search_select_card(int row, unsigned int i)
+{
+    SearchScroll *s = &search_rows[row];
+    float left = (float)i * SEARCH_CARD_PITCH;
+    float right = left + SEARCH_CARD_W + 2.0f * SEARCH_MARGIN + 36.0f - 960.0f;
+    if (row == SEARCH_ROW_WATCH_AGAIN) search_watch_selected = i;
+    else search_carousel_selected = i;
+    search_section = row == SEARCH_ROW_WATCH_AGAIN ? SEARCH_SECTION_WATCH_AGAIN : SEARCH_SECTION_CAROUSEL;
+    s->velocity = 0.0f;
+    s->target = s->pos;
+    if (s->target > left - 36.0f) s->target = left - 36.0f;
+    if (s->target < right) s->target = right;
+    s->target = clamp_scroll(s->target, search_row_limit(row), &s->velocity);
+    search_page.velocity = 0.0f;
+    search_page.target = row == SEARCH_ROW_WATCH_AGAIN ? search_page_limit() : 0.0f;
+}
+
+/* The card of a row that is on screen closest to `x`. */
+static void search_enter_row(int row, float x)
+{
+    unsigned int count = search_row_count(row);
+    float at = (x - SEARCH_MARGIN - SEARCH_CARD_W * 0.5f + search_rows[row].pos) / SEARCH_CARD_PITCH + 0.5f;
+    unsigned int i = at > 0.0f ? (unsigned int)at : 0;
+    search_select_card(row, i < count ? i : count - 1);
+}
+
+/* The first row below `row` that has videos in it. */
+static void search_enter_row_below(int row, float x)
+{
+    while (++row < SEARCH_ROWS) {
+        if (search_row_count(row) > 0) {
+            search_enter_row(row, x);
+            return;
+        }
+    }
+}
+
+static void search_enter_keys(unsigned int row, float x)
+{
+    float best = 1.0e9f;
+    search_section = SEARCH_SECTION_KEYBOARD;
+    keyboard_row = row;
+    for (unsigned int column = 0; column < search_key_columns(row); ++column) {
+        const PlayerRect r = search_key(row, column).rect;
+        float distance = fabsf(r.x + r.w * 0.5f - x);
+        if (distance < best) {
+            best = distance;
+            keyboard_column = column;
+        }
+    }
+    search_page.velocity = search_page.target = 0.0f;
+}
+
+static void search_enter_list(unsigned int i)
+{
+    unsigned int count = search_list_count();
+    if (count == 0) return;
+    search_section = SEARCH_SECTION_HISTORY;
+    search_history_selected = i < count ? i : count - 1;
+    search_page.velocity = search_page.target = 0.0f;
+}
+
+static void search_move(int dx, int dy)
+{
+    /* on which side of the keyboard the searches are */
+    const int to_list = youtube_left_keyboard() ? 1 : -1;
+    const int row = search_focus_row();
+
+    if (row >= 0) {
+        unsigned int selected = row == SEARCH_ROW_WATCH_AGAIN ? search_watch_selected : search_carousel_selected;
+        unsigned int count = search_row_count(row);
+        const PlayerRect r = search_card_rect(row, selected);
+        float x = r.x + r.w * 0.5f;
+        if (dx < 0 && selected > 0) search_select_card(row, selected - 1);
+        else if (dx > 0 && selected + 1 < count) search_select_card(row, selected + 1);
+        else if (dy > 0) search_enter_row_below(row, x);
+        else if (dy < 0 && row > 0 && search_row_count(row - 1) > 0) search_enter_row(row - 1, x);
+        else if (dy < 0) {
+            int above_list = x >= search_list_x() && x < search_list_x() + SEARCH_LIST_W;
+            if (above_list && search_list_count() > 0) search_enter_list(SEARCH_LIST_MAX);
+            else search_enter_keys(SEARCH_BUTTON_ROW, x);
+        }
+    } else if (search_section == SEARCH_SECTION_HISTORY) {
+        const float x = search_list_x() + SEARCH_LIST_W * 0.5f;
+        if (dx == -to_list) search_enter_keys(search_history_selected, x);
+        else if (dy < 0 && search_history_selected > 0) search_enter_list(search_history_selected - 1);
+        else if (dy > 0 && search_history_selected + 1 < search_list_count()) {
+            search_enter_list(search_history_selected + 1);
+        } else if (dy > 0) {
+            search_enter_row_below(-1, x);
+        }
+    } else {
+        const PlayerRect r = search_key(keyboard_row, keyboard_column).rect;
+        const float x = r.x + r.w * 0.5f;
+        int column = (int)keyboard_column + dx;
+        search_page.velocity = search_page.target = 0.0f;
+        if (dx && column >= 0 && column < (int)search_key_columns(keyboard_row)) keyboard_column = (unsigned int)column;
+        else if (dx == to_list) search_enter_list(keyboard_row);
+        else if (dy < 0 && keyboard_row > 0) search_enter_keys(keyboard_row - 1, x);
+        else if (dy > 0 && keyboard_row < SEARCH_BUTTON_ROW) search_enter_keys(keyboard_row + 1, x);
+        else if (dy > 0) search_enter_row_below(-1, x);
+    }
+}
+
+static void search_scroll_step(SearchScroll *s, float limit, int held)
+{
+    if (held) return;
+    if (fabsf(s->velocity) > 0.5f) {
+        s->pos = s->target = clamp_scroll(s->pos + s->velocity, limit, &s->velocity);
+        s->velocity *= 0.94f;
+    } else {
+        s->velocity = 0.0f;
+        if (s->target > limit) s->target = limit;
+        s->pos = glide(s->pos, s->target);
+    }
+    if (s->pos != s->target || s->velocity != 0.0f) thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+}
+
+/* After scrolling by touch: the selected card has to be on screen, or else the
+ * next press of a button would jump back to it. */
+static void search_keep_card_visible(int row)
+{
+    unsigned int *selected = row == SEARCH_ROW_WATCH_AGAIN ? &search_watch_selected : &search_carousel_selected;
+    float first = search_rows[row].pos / SEARCH_CARD_PITCH;
+    unsigned int low = (unsigned int)(first + 0.9f), high = low + 3;
+    unsigned int count = search_row_count(row);
+    if (*selected < low) *selected = low;
+    if (*selected > high) *selected = high;
+    if (count > 0 && *selected >= count) *selected = count - 1;
+}
+
+/* Keys react to the finger going down, for quick typing. Everything else waits
+ * until it lifts, because it may start to drag a row or the page. */
+static SearchScroll *search_touch(const SceTouchData *touch)
+{
+    static struct {
+        int down, x0, y0, x, y, row;
+        int erasing;    /* frames for which backspace has been held */
+        SearchScroll *drag;
+        unsigned int frame;
+    } t;
+    const int lost = t.frame + 1 != anim_tick;
+    t.frame = anim_tick;
+    if (lost) t.down = 0;
+
+    if (touch && touch->reportNum > 0) {
+        int x = touch->report[0].x / 2, y = touch->report[0].y / 2;
+        if (keyboard_touch_latched) {
+            if (t.erasing && ++t.erasing > 30 && t.erasing % 5 == 0) keyboard_backspace();
+            return NULL;
+        }
+        if (!t.down) {
+            t.down = 1;
+            t.x0 = t.x = x;
+            t.y0 = t.y = y;
+            t.drag = NULL;
+            t.row = -1;
+            for (int row = 0; row < SEARCH_ROWS; ++row) {
+                float top = search_card_rect(row, 0).y;
+                if ((float)y >= top - 30.0f && (float)y < top + SEARCH_CARD_H + SEARCH_CARD_TEXT_H &&
+                    (float)y < SEARCH_BOTTOM) t.row = row;
+            }
+            /* touching something that still moves only stops it */
+            if (search_page.velocity != 0.0f) t.drag = &search_page;
+            else if (t.row >= 0 && search_rows[t.row].velocity != 0.0f) t.drag = &search_rows[t.row];
+            if (t.drag) t.drag->velocity = 0.0f;
+            else {
+                for (unsigned int row = 0; row < SEARCH_KEY_ROWS; ++row) {
+                    for (unsigned int column = 0; column < search_key_columns(row); ++column) {
+                        const SearchKey key = search_key(row, column);
+                        PlayerRect r = key.rect;
+                        r.w += SEARCH_KEY_GAP;      /* none between keys for the finger */
+                        r.h += SEARCH_KEY_PITCH_Y - SEARCH_KEY_H;
+                        if (!in_rect(&r, (float)x, (float)y)) continue;
+                        keyboard_touch_latched = 1;
+                        t.down = 0;
+                        t.erasing = key.kind == SEARCH_KEY_BACKSPACE;
+                        audio_play_nav();
+                        search_press_key(row, column);
+                        return NULL;
+                    }
+                }
+            }
+        }
+        int dx = x - t.x0, dy = y - t.y0;
+        if (!t.drag && (abs(dx) > TOUCH_SLOP || abs(dy) > TOUCH_SLOP)) {
+            if (abs(dy) >= abs(dx)) t.drag = &search_page;
+            else if (t.row >= 0) t.drag = &search_rows[t.row];
+        }
+        if (t.drag) {
+            float step = (float)(t.drag == &search_page ? t.y - y : t.x - x);
+            float limit = t.drag == &search_page ? search_page_limit() : search_row_limit(t.row);
+            t.drag->velocity = t.drag->velocity * 0.4f + step * 0.6f;
+            t.drag->pos = t.drag->target = clamp_scroll(t.drag->pos + step, limit, &t.drag->velocity);
+            thumb_nav_cooldown = THUMB_PAUSE_FRAMES;
+        }
+        t.x = x;
+        t.y = y;
+        return t.drag;
+    }
+
+    keyboard_touch_latched = 0;
+    if (!t.down) return NULL;
+    t.down = 0;
+    if (t.drag) return NULL;
+    if (abs(t.x - t.x0) > TOUCH_SLOP || abs(t.y - t.y0) > TOUCH_SLOP) return NULL;
+    for (unsigned int i = 0; i < search_list_count(); ++i) {
+        const PlayerRect r = search_list_rect(i);
+        if (!in_rect(&r, (float)t.x0, (float)t.y0)) continue;
+        search_choose_item(i);
+        return NULL;
+    }
+    if (t.row < 0) return NULL;
+    for (unsigned int i = 0; i < search_row_count(t.row); ++i) {
+        PlayerRect r = search_card_rect(t.row, i);
+        r.h += SEARCH_CARD_TEXT_H;
+        if (!in_rect(&r, (float)t.x0, (float)t.y0)) continue;
+        search_select_card(t.row, i);
+        search_open_card(t.row, i);
+        return NULL;
+    }
+    return NULL;
+}
+
+static void update_search_view(unsigned int pressed, const SceTouchData *touch)
+{
+    /* Actualizar sugerencias automaticas de Piped */
+    if (keyboard_text[0] == 0) {
+        live_suggestions_count = 0;
+        suggestions_last_fetched[0] = 0;
+        suggestions_query[0] = 0;
+    } else if (strcmp(keyboard_text, suggestions_last_fetched) != 0 && suggestions_worker_state == 0) {
+        strncpy(suggestions_query, keyboard_text, sizeof(suggestions_query) - 1);
+        suggestions_query[sizeof(suggestions_query) - 1] = 0;
+        suggestions_worker_state = 1;
+    }
+    /* the list can have become shorter */
+    if (search_section == SEARCH_SECTION_HISTORY) {
+        if (search_list_count() == 0) search_section = SEARCH_SECTION_KEYBOARD;
+        else if (search_history_selected >= search_list_count()) search_history_selected = search_list_count() - 1;
+    }
+
+    if (pressed & SCE_CTRL_CIRCLE) {
+        audio_play_cancel();
+        keyboard_active = 0;
+        status_message = i18n_str(STR_SEARCH_CANCELLED);
+        return;
+    }
+    if (pressed & SCE_CTRL_START) {
+        if (keyboard_text[0] != 0) {
+            audio_play_select();
+            keyboard_confirm();
+        }
+        return;
+    }
+    if (pressed & SCE_CTRL_SQUARE) {
+        keyboard_backspace();
+        audio_play_nav();
+    } else if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+        audio_play_nav();
+        if (pressed & SCE_CTRL_LEFT) search_move(-1, 0);
+        else if (pressed & SCE_CTRL_RIGHT) search_move(1, 0);
+        else search_move(0, pressed & SCE_CTRL_UP ? -1 : 1);
+    } else if (pressed & SCE_CTRL_CROSS) {
+        if (search_section == SEARCH_SECTION_KEYBOARD) {
+            audio_play_select();
+            search_press_key(keyboard_row, keyboard_column);
+        } else if (search_section == SEARCH_SECTION_HISTORY) {
+            search_choose_item(search_history_selected);
+        } else {
+            search_open_card(search_focus_row(), search_section == SEARCH_SECTION_WATCH_AGAIN
+                                                     ? search_watch_selected : search_carousel_selected);
+        }
+        if (!keyboard_active) return;
+    }
+
+    const SearchScroll *held = search_touch(touch);
+    if (!keyboard_active) {
+        /* lifting the finger from the search key is not a tap on the results */
+        if (touch && touch->reportNum > 0) touch_wait_release = 1;
+        return;
+    }
+    search_scroll_step(&search_page, search_page_limit(), held == &search_page);
+    for (int row = 0; row < SEARCH_ROWS; ++row) {
+        SearchScroll *s = &search_rows[row];
+        search_scroll_step(s, search_row_limit(row), held == s);
+        if (held == s || s->velocity != 0.0f) search_keep_card_visible(row);
     }
 }
 
@@ -6281,376 +6798,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
 
     if (keyboard_active) {
         if (keyboard_target == 0) {
-            /* Actualizar sugerencias automaticas de Piped */
-            if (keyboard_text[0] == 0) {
-                live_suggestions_count = 0;
-                suggestions_last_fetched[0] = 0;
-                suggestions_query[0] = 0;
-            } else if (strcmp(keyboard_text, suggestions_last_fetched) != 0 && suggestions_worker_state == 0) {
-                strncpy(suggestions_query, keyboard_text, sizeof(suggestions_query) - 1);
-                suggestions_query[sizeof(suggestions_query) - 1] = 0;
-                suggestions_worker_state = 1;
-            }
-
-            /* Navegacion estilo YouTube TV para la pantalla de busqueda */
-            if (pressed & SCE_CTRL_CIRCLE) {
-                audio_play_cancel();
-                keyboard_active = 0;
-                status_message = i18n_str(STR_SEARCH_CANCELLED);
-                return;
-            }
-
-            if (pressed & SCE_CTRL_START) {
-                if (keyboard_text[0] != 0) {
-                    audio_play_select();
-                    keyboard_confirm();
-                }
-                return;
-            }
-
-            if (pressed & SCE_CTRL_SQUARE) {
-                keyboard_backspace();
-                audio_play_nav();
-                return;
-            }
-
-            if (search_section == SEARCH_SECTION_KEYBOARD) {
-                if (pressed & SCE_CTRL_LEFT) {
-                    audio_play_nav();
-                    if (keyboard_column > 0) {
-                        keyboard_column--;
-                    } else {
-                        search_section = SEARCH_SECTION_HISTORY;
-                        int is_showing_sugg = (keyboard_text[0] != 0 && live_suggestions_count > 0);
-                        unsigned int cnt = is_showing_sugg ? live_suggestions_count : recent_search_count;
-                        if (cnt > 5) cnt = 5;
-                        search_history_selected = keyboard_row < cnt ? keyboard_row : (cnt > 0 ? cnt - 1 : 0);
-                    }
-                } else if (pressed & SCE_CTRL_RIGHT) {
-                    audio_play_nav();
-                    unsigned int max_col = (keyboard_row == 4) ? 2 : 7;
-                    if (keyboard_column < max_col) {
-                        keyboard_column++;
-                    }
-                } else if (pressed & SCE_CTRL_UP) {
-                    audio_play_nav();
-                    if (keyboard_row == 4) {
-                        keyboard_row = 3;
-                        keyboard_column = (keyboard_column == 0) ? 1 : (keyboard_column == 1 ? 4 : 6);
-                    } else if (keyboard_row > 0) {
-                        keyboard_row--;
-                    }
-                } else if (pressed & SCE_CTRL_DOWN) {
-                    audio_play_nav();
-                    if (keyboard_row < 3) {
-                        keyboard_row++;
-                    } else if (keyboard_row == 3) {
-                        keyboard_row = 4;
-                        if (keyboard_column <= 2) keyboard_column = 0;
-                        else if (keyboard_column <= 4) keyboard_column = 1;
-                        else keyboard_column = 2;
-                    } else if (keyboard_row == 4) {
-                        unsigned int rec_cnt = get_search_recommended_count();
-                        if (rec_cnt > 0) {
-                            search_section = SEARCH_SECTION_CAROUSEL;
-                            unsigned int want = search_rec_scroll + (keyboard_column < 3 ? keyboard_column : 2);
-                            search_carousel_selected = want < rec_cnt ? want : (rec_cnt - 1);
-                        } else if (history_count() > 0) {
-                            search_section = SEARCH_SECTION_WATCH_AGAIN;
-                            search_watch_selected = 0;
-                            search_watch_scroll = 0;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_CROSS) {
-                    audio_play_select();
-                    if (keyboard_row < 4) {
-                        const char *(*keys)[8] = search_symbols_mode ? search_keys_123 : search_keys_abc;
-                        const char *k = keys[keyboard_row][keyboard_column];
-                        if (strcmp(k, "DEL") == 0) {
-                            keyboard_backspace();
-                        } else if (strcmp(k, "&123") == 0) {
-                            search_symbols_mode = 1;
-                        } else if (strcmp(k, "ABC") == 0) {
-                            search_symbols_mode = 0;
-                        } else {
-                            append_search_key_lowercase(k);
-                        }
-                    } else if (keyboard_row == 4) {
-                        if (keyboard_column == 0) {
-                            size_t cur_len = strlen(keyboard_text);
-                            if (cur_len + 1 < sizeof(keyboard_text)) {
-                                keyboard_text[cur_len] = ' ';
-                                keyboard_text[cur_len + 1] = 0;
-                            }
-                        } else if (keyboard_column == 1) {
-                            keyboard_backspace();
-                        } else if (keyboard_column == 2) {
-                            if (keyboard_text[0] != 0) {
-                                keyboard_confirm();
-                            }
-                        }
-                    }
-                }
-            } else if (search_section == SEARCH_SECTION_HISTORY) {
-                int is_showing_sugg = (keyboard_text[0] != 0 && live_suggestions_count > 0);
-                unsigned int cnt = is_showing_sugg ? live_suggestions_count : recent_search_count;
-                if (cnt > 5) cnt = 5;
-
-                if (pressed & SCE_CTRL_UP) {
-                    audio_play_nav();
-                    if (search_history_selected > 0) {
-                        search_history_selected--;
-                    }
-                } else if (pressed & SCE_CTRL_DOWN) {
-                    audio_play_nav();
-                    if (search_history_selected + 1 < cnt) {
-                        search_history_selected++;
-                    } else {
-                        unsigned int rec_cnt = get_search_recommended_count();
-                        if (rec_cnt > 0) {
-                            search_section = SEARCH_SECTION_CAROUSEL;
-                            search_carousel_selected = search_rec_scroll < rec_cnt ? search_rec_scroll : 0;
-                        } else if (history_count() > 0) {
-                            search_section = SEARCH_SECTION_WATCH_AGAIN;
-                            search_watch_selected = 0;
-                            search_watch_scroll = 0;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_RIGHT) {
-                    audio_play_nav();
-                    search_section = SEARCH_SECTION_KEYBOARD;
-                    keyboard_row = search_history_selected < 4 ? search_history_selected : 3;
-                    keyboard_column = 0;
-                } else if (pressed & SCE_CTRL_CROSS) {
-                    if (cnt > 0 && search_history_selected < cnt) {
-                        audio_play_select();
-                        const char *picked = is_showing_sugg
-                            ? live_suggestions[search_history_selected]
-                            : recent_searches[search_history_selected];
-                        strncpy(keyboard_text, picked, sizeof(keyboard_text) - 1);
-                        keyboard_text[sizeof(keyboard_text) - 1] = 0;
-                        keyboard_confirm();
-                    }
-                }
-            } else if (search_section == SEARCH_SECTION_CAROUSEL) {
-                unsigned int rec_cnt = get_search_recommended_count();
-                if (pressed & SCE_CTRL_LEFT) {
-                    audio_play_nav();
-                    if (search_carousel_selected > 0) {
-                        search_carousel_selected--;
-                        if (search_carousel_selected < search_rec_scroll) {
-                            search_rec_scroll = search_carousel_selected;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_RIGHT) {
-                    audio_play_nav();
-                    if (rec_cnt > 0 && search_carousel_selected + 1 < rec_cnt) {
-                        search_carousel_selected++;
-                        if (search_carousel_selected >= search_rec_scroll + 3) {
-                            search_rec_scroll = search_carousel_selected - 2;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_UP) {
-                    audio_play_nav();
-                    search_section = SEARCH_SECTION_KEYBOARD;
-                    keyboard_row = 4;
-                    keyboard_column = (search_carousel_selected - search_rec_scroll) < 3
-                        ? (search_carousel_selected - search_rec_scroll) : 2;
-                } else if (pressed & SCE_CTRL_DOWN) {
-                    if (history_count() > 0) {
-                        audio_play_nav();
-                        search_section = SEARCH_SECTION_WATCH_AGAIN;
-                        unsigned int hcnt = history_count();
-                        if (hcnt > 12) hcnt = 12;
-                        if (search_watch_selected >= hcnt) search_watch_selected = 0;
-                        if (search_watch_scroll > search_watch_selected) search_watch_scroll = search_watch_selected;
-                    }
-                } else if (pressed & SCE_CTRL_CROSS) {
-                    const YoutubeVideo *target_vid = get_search_recommended_item(search_carousel_selected, NULL);
-                    if (target_vid) {
-                        audio_play_select();
-                        keyboard_active = 0;
-                        open_player_for_video(target_vid);
-                        status_message = i18n_str(STR_CONSULTING_STREAMS);
-                    }
-                }
-            } else if (search_section == SEARCH_SECTION_WATCH_AGAIN) {
-                unsigned int hcnt = history_count();
-                if (hcnt > 12) hcnt = 12;
-                if (pressed & SCE_CTRL_LEFT) {
-                    audio_play_nav();
-                    if (search_watch_selected > 0) {
-                        search_watch_selected--;
-                        if (search_watch_selected < search_watch_scroll) {
-                            search_watch_scroll = search_watch_selected;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_RIGHT) {
-                    audio_play_nav();
-                    if (hcnt > 0 && search_watch_selected + 1 < hcnt) {
-                        search_watch_selected++;
-                        if (search_watch_selected >= search_watch_scroll + 3) {
-                            search_watch_scroll = search_watch_selected - 2;
-                        }
-                    }
-                } else if (pressed & SCE_CTRL_UP) {
-                    audio_play_nav();
-                    search_section = SEARCH_SECTION_CAROUSEL;
-                } else if (pressed & SCE_CTRL_CROSS) {
-                    if (search_watch_selected < hcnt) {
-                        const YoutubeVideo *target_vid = history_get(search_watch_selected);
-                        if (target_vid) {
-                            audio_play_select();
-                            keyboard_active = 0;
-                            open_player_for_video(target_vid);
-                            status_message = i18n_str(STR_CONSULTING_STREAMS);
-                        }
-                    }
-                }
-            }
-
-            /* Soporte tactil en busqueda */
-            if (touch && touch->reportNum > 0 && !keyboard_touch_latched) {
-                int tx = touch->report[0].x / 2;
-                int ty = touch->report[0].y / 2;
-                keyboard_touch_latched = 1;
-
-                if (search_section == SEARCH_SECTION_WATCH_AGAIN) {
-                    if (ty < 60) {
-                        audio_play_nav();
-                        search_section = SEARCH_SECTION_KEYBOARD;
-                        return;
-                    }
-                    if (ty >= 82 && ty <= 268) {
-                        for (unsigned int k = 0; k < 3; k++) {
-                            float cx = 34.0f + (float)k * 294.0f;
-                            if (tx >= cx && tx <= cx + 274.0f) {
-                                unsigned int idx = search_rec_scroll + k;
-                                const YoutubeVideo *tv = get_search_recommended_item(idx, NULL);
-                                if (tv) {
-                                    audio_play_select();
-                                    search_section = SEARCH_SECTION_CAROUSEL;
-                                    search_carousel_selected = idx;
-                                    keyboard_active = 0;
-                                    open_player_for_video(tv);
-                                    status_message = i18n_str(STR_CONSULTING_STREAMS);
-                                }
-                                return;
-                            }
-                        }
-                    }
-                    if (ty >= 308 && ty <= 496) {
-                        unsigned int hcnt = history_count();
-                        if (hcnt > 12) hcnt = 12;
-                        for (unsigned int k = 0; k < 3; k++) {
-                            float cx = 34.0f + (float)k * 294.0f;
-                            if (tx >= cx && tx <= cx + 274.0f) {
-                                unsigned int idx = search_watch_scroll + k;
-                                if (idx < hcnt) {
-                                    const YoutubeVideo *tv = history_get(idx);
-                                    if (tv) {
-                                        audio_play_select();
-                                        search_watch_selected = idx;
-                                        keyboard_active = 0;
-                                        open_player_for_video(tv);
-                                        status_message = i18n_str(STR_CONSULTING_STREAMS);
-                                    }
-                                }
-                                return;
-                            }
-                        }
-                    }
-                    return;
-                }
-
-                if (tx >= 34 && tx <= 314 && ty >= 58 && ty <= 238) {
-                    unsigned int h_idx = (unsigned int)((ty - 58) / 36);
-                    int is_showing_sugg = (keyboard_text[0] != 0 && live_suggestions_count > 0);
-                    unsigned int cnt = is_showing_sugg ? live_suggestions_count : recent_search_count;
-                    if (cnt > 5) cnt = 5;
-
-                    if (h_idx < cnt) {
-                        search_section = SEARCH_SECTION_HISTORY;
-                        search_history_selected = h_idx;
-                        const char *picked = is_showing_sugg
-                            ? live_suggestions[h_idx]
-                            : recent_searches[h_idx];
-                        strncpy(keyboard_text, picked, sizeof(keyboard_text) - 1);
-                        keyboard_text[sizeof(keyboard_text) - 1] = 0;
-                        keyboard_confirm();
-                        return;
-                    }
-                }
-
-                if (tx >= 340 && tx < 660 && ty >= 26 && ty < 178) {
-                    unsigned int r = (unsigned int)((ty - 26) / 38);
-                    unsigned int c = (unsigned int)((tx - 340) / 40);
-                    if (r < 4 && c < 8) {
-                        search_section = SEARCH_SECTION_KEYBOARD;
-                        keyboard_row = r;
-                        keyboard_column = c;
-                        const char *(*keys)[8] = search_symbols_mode ? search_keys_123 : search_keys_abc;
-                        const char *k = keys[r][c];
-                        if (strcmp(k, "DEL") == 0) {
-                            keyboard_backspace();
-                        } else if (strcmp(k, "&123") == 0) {
-                            search_symbols_mode = 1;
-                        } else if (strcmp(k, "ABC") == 0) {
-                            search_symbols_mode = 0;
-                        } else {
-                            append_search_key_lowercase(k);
-                        }
-                        return;
-                    }
-                }
-
-                if (tx >= 340 && tx <= 660 && ty >= 180 && ty <= 212) {
-                    search_section = SEARCH_SECTION_KEYBOARD;
-                    keyboard_row = 4;
-                    if (tx < 440) {
-                        keyboard_column = 0;
-                        size_t cur_len = strlen(keyboard_text);
-                        if (cur_len + 1 < sizeof(keyboard_text)) {
-                            keyboard_text[cur_len] = ' ';
-                            keyboard_text[cur_len + 1] = 0;
-                        }
-                    } else if (tx < 544) {
-                        keyboard_column = 1;
-                        keyboard_backspace();
-                    } else {
-                        keyboard_column = 2;
-                        if (keyboard_text[0] != 0) {
-                            keyboard_confirm();
-                        }
-                    }
-                    return;
-                }
-
-                if (ty >= 260 && ty <= 462) {
-                    for (unsigned int k = 0; k < 3; k++) {
-                        float cx = 34.0f + (float)k * 294.0f;
-                        if (tx >= cx && tx <= cx + 274.0f) {
-                            unsigned int idx = search_rec_scroll + k;
-                            const YoutubeVideo *target_vid = get_search_recommended_item(idx, NULL);
-                            if (target_vid) {
-                                audio_play_select();
-                                search_section = SEARCH_SECTION_CAROUSEL;
-                                search_carousel_selected = idx;
-                                keyboard_active = 0;
-                                open_player_for_video(target_vid);
-                                status_message = i18n_str(STR_CONSULTING_STREAMS);
-                            }
-                            return;
-                        }
-                    }
-                } else if (ty > 470 && history_count() > 0) {
-                    audio_play_nav();
-                    search_section = SEARCH_SECTION_WATCH_AGAIN;
-                    return;
-                }
-            } else if (touch && touch->reportNum == 0) {
-                keyboard_touch_latched = 0;
-            }
+            update_search_view(pressed, touch);
             return;
         }
 
@@ -8081,7 +8229,19 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         return;
     }
 
-    if (sidebar_active) {
+    if (sidebar_active && selected_sidebar == SIDEBAR_SEARCH) {
+        if (pressed & SCE_CTRL_LEFT) {
+            audio_play_nav();
+            selected_sidebar = SIDEBAR_ACCOUNT;
+        } else if (pressed & SCE_CTRL_DOWN) {
+            audio_play_nav();
+            sidebar_active = 0;
+        } else if (pressed & SCE_CTRL_CROSS) {
+            audio_play_select();
+            open_search_dialog();
+            return;
+        }
+    } else if (sidebar_active) {
         if (pressed & SCE_CTRL_UP) {
             audio_play_nav();
             selected_sidebar = sidebar_neighbour(selected_sidebar, -1);
@@ -8090,7 +8250,8 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             selected_sidebar = sidebar_neighbour(selected_sidebar, 1);
         } else if (pressed & SCE_CTRL_RIGHT) {
             audio_play_nav();
-            sidebar_active = 0;
+            if (selected_sidebar == SIDEBAR_ACCOUNT && has_search_bar()) selected_sidebar = SIDEBAR_SEARCH;
+            else sidebar_active = 0;
         } else if (pressed & SCE_CTRL_CROSS) {
             audio_play_select();
             if (selected_sidebar == SIDEBAR_ACCOUNT) {
@@ -8123,6 +8284,10 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
                     if (shelf_focused()) set_focus_row(0);
                     else if (row == 1 && shelf_exists()) set_focus_shelf();
                     else if (row > 0) set_focus_row(row - 1);
+                    else {
+                        sidebar_active = 1;
+                        selected_sidebar = SIDEBAR_SEARCH;
+                    }
                 } else if (shelf_focused()) {
                     if (rows > 1) set_focus_row(1);
                 } else if (row == 0 && shelf_exists()) {
@@ -8158,7 +8323,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             if (pressed & SCE_CTRL_LEFT) {
                 audio_play_nav();
                 if (selected_column == 0) {
-                    sidebar_active = 1;
+                    enter_sidebar();
                 } else {
                     --selected_column;
                 }
@@ -8268,11 +8433,11 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
         int x = 0, y = 0;
         Gesture gesture = gesture_update(touch, &x, &y);
         if (gesture == GESTURE_SWIPE_LEFT) {
-            sidebar_active = 1;
+            enter_sidebar();
         } else if (gesture == GESTURE_SWIPE_RIGHT) {
             sidebar_active = 0;
         } else if (gesture == GESTURE_TAP) {
-            int has_header_search = !(active_view == 1 && !search_results_active);
+            int has_header_search = has_search_bar();
             int sb_hit = (x < 74) ? sidebar_hit_index(y) : -1;
             vt_log(VT_LOG_DEBUG, "[Touch] home tap x=%d y=%d view=%u sb=%d", x, y, active_view, sb_hit);
 
@@ -10653,6 +10818,10 @@ static void setting_texts(Setting setting, const char **label, char *value, size
         id = STR_SET_LEFT_HANDED;
         text = i18n_str(youtube_left_handed() ? STR_YES : STR_NO);
         break;
+    case SETTING_LEFT_KEYBOARD:
+        id = STR_SET_LEFT_KEYBOARD;
+        text = i18n_str(youtube_left_keyboard() ? STR_YES : STR_NO);
+        break;
     case SETTING_REAR_TOUCH:
         id = STR_SET_REAR_TOUCH;
         text = i18n_str(youtube_rear_touch() ? STR_YES : STR_NO);
@@ -10819,6 +10988,9 @@ void home_draw(void)
     unsigned int pill_bg = keyboard_active ? RGBA8(245, 245, 245, 255) : RGBA8(38, 38, 38, 255);
     unsigned int pill_fg = keyboard_active ? RGBA8(15, 15, 15, 255) : RGBA8(210, 210, 210, 255);
     draw_rounded_rectangle(52.0f, 10.0f, 210.0f, 32.0f, 16.0f, pill_bg);
+    if (sidebar_active && selected_sidebar == SIDEBAR_SEARCH) {
+        draw_rounded_outline(49.0f, 7.0f, 216.0f, 38.0f, 19.0f, 3.0f, RGBA8(255, 255, 255, 255));
+    }
 
     draw_ui_icon(UI_ICON_BUSCAR, 70.0f, 26.0f, 14.0f, pill_fg);
     draw_text(85.0f, 32.0f, pill_fg, 0.65f,

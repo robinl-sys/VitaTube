@@ -193,6 +193,9 @@ int youtube_clock_24h(void);
 void youtube_toggle_clock(void);
 int youtube_left_handed(void);
 void youtube_toggle_left_handed(void);
+/* The keyboard of the search screen is on the left, the searches on the right. */
+int youtube_left_keyboard(void);
+void youtube_toggle_left_keyboard(void);
 /* Suggestions that came with the last youtube_get_comments() call. */
 unsigned int youtube_get_related(YoutubeVideo *out, unsigned int capacity);
 void youtube_toggle_rear_touch(void);

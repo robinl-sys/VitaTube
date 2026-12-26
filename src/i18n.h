@@ -27,8 +27,6 @@ typedef enum {
 
     /* Teclado y pantalla de busqueda */
     STR_KEY_SPACE,
-    STR_KEY_DELETE,
-    STR_KEY_SEARCH,
     STR_SEARCH_RECOMMENDED,
     STR_SEARCH_WATCH_AGAIN,
     STR_SEARCH_NO_HISTORY,
@@ -224,6 +222,7 @@ typedef enum {
     STR_STATUS_REGION_UPD,
     STR_SET_REAR_TOUCH,
     STR_SET_LEFT_HANDED,
+    STR_SET_LEFT_KEYBOARD,
     STR_NEXT_VIDEO_IN,
     STR_NEXT_VIDEO_HINT,
     STR_SET_CAT_PLAYBACK,
