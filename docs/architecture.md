@@ -45,6 +45,8 @@ vita2d interface (src/ui/)
 | `src/youtube/history.c` | Local watch history |
 | `src/network/http.c` | HTTP client, parallel HLS download and MPEG-TS muxer |
 | `src/player/video_player.c` | libmpv player |
+| `src/player/stream_ring.c` | The part of the video that is held in memory |
+| `src/player/threads.c` | Which cores the threads of libmpv run on |
 | `assets/` | Logo, LiveArea files, button icons and fonts |
 | `assets/logo/` | The logo as SVG, see [Changing the logo](building.md#changing-the-logo) |
 | `build/vita-media/` | Prebuilt libmpv, FFmpeg and Jansson |
