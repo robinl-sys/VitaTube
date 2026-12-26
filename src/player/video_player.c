@@ -50,7 +50,8 @@ static mpv_render_context *s_mpv_context = NULL;
 static vita2d_texture *s_render_texture = NULL;
 static mpv_gxm_fbo s_fbo;
 static int s_flip_y = 1;
-static mpv_render_param s_render_params[3];
+static int s_wait_for_frame_time = 0;
+static mpv_render_param s_render_params[4];
 
 /* Estados de control */
 static VideoPlayerStatus s_status = VPLAYER_IDLE;
@@ -100,7 +101,8 @@ static unsigned int s_frames_without_render = 0;
 /* for the log: how well the video played */
 static int64_t s_dropped_vo, s_dropped_decoder;
 static uint64_t s_played_us, s_stalled_us, s_counted_at;
-static unsigned int s_stalls, s_played_frames;
+static uint64_t s_render_us, s_render_longest_us;
+static unsigned int s_stalls, s_played_frames, s_rendered_frames, s_late_frames;
 static int s_stalled;
 
 /* Hilos de descarga progresiva (video + audio opcional DASH) */
@@ -545,8 +547,12 @@ static int ensure_mpv_initialized(void)
         s_render_params[0].data = &s_flip_y;
         s_render_params[1].type = MPV_RENDER_PARAM_GXM_FBO;
         s_render_params[1].data = &s_fbo;
-        s_render_params[2].type = MPV_RENDER_PARAM_INVALID;
-        s_render_params[2].data = NULL;
+        /* Without this the call waits until the frame is due, and the screen
+         * misses its next change when that is late in the 16.7 ms. */
+        s_render_params[2].type = MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME;
+        s_render_params[2].data = &s_wait_for_frame_time;
+        s_render_params[3].type = MPV_RENDER_PARAM_INVALID;
+        s_render_params[3].data = NULL;
     }
 
     vt_log(VT_LOG_INFO, "[VideoPlayer] libmpv GXM inicializado correctamente");
@@ -745,10 +751,12 @@ static void log_playback(void)
     if (s_played_us < 1000000) return;
     http_get_active_quality(&height, &fps);
     vt_log(VT_LOG_INFO, "[VideoPlayer] Playback: %us at %up%u, dropped %d (output) + %d (decoder), "
-           "stalled %u times for %u ms, screen at %u fps",
+           "stalled %u times for %u ms, screen at %u fps, %u frames late, drawing %u us (longest %u)",
            (unsigned int)(s_played_us / 1000000), height, fps, (int)s_dropped_vo, (int)s_dropped_decoder,
            s_stalls, (unsigned int)(s_stalled_us / 1000),
-           (unsigned int)(s_played_frames * 1000000ULL / s_played_us));
+           (unsigned int)(s_played_frames * 1000000ULL / s_played_us), s_late_frames,
+           s_rendered_frames ? (unsigned int)(s_render_us / s_rendered_frames) : 0,
+           (unsigned int)s_render_longest_us);
 }
 
 static void count_playback(void)
@@ -761,6 +769,7 @@ static void count_playback(void)
     if (s_status != VPLAYER_PLAYING || !s_has_rendered_frame || s_obs_paused || s_obs_eof || s_obs_seeking) return;
     ++s_played_frames;
     s_played_us += passed;
+    if (passed > 25000) ++s_late_frames; /* the screen changes every 16.7 ms */
     stalled = video_player_is_rebuffering();
     if (stalled) s_stalled_us += passed;
     if (stalled && !s_stalled) ++s_stalls;
@@ -772,7 +781,8 @@ void video_player_close(void)
     log_playback();
     s_dropped_vo = s_dropped_decoder = 0;
     s_played_us = s_stalled_us = 0;
-    s_stalls = s_played_frames = 0;
+    s_render_us = s_render_longest_us = 0;
+    s_stalls = s_played_frames = s_rendered_frames = s_late_frames = 0;
     s_stalled = 0;
     s_download_stop = 1;
 
@@ -1397,7 +1407,13 @@ void video_player_update(void)
         s_redraw_needed = 0;
         uint64_t upd = mpv_render_context_update(s_mpv_context);
         if (upd & MPV_RENDER_UPDATE_FRAME) {
+            const uint64_t started = sceKernelGetProcessTimeWide();
+            uint64_t took;
             mpv_render_context_render(s_mpv_context, s_render_params);
+            took = sceKernelGetProcessTimeWide() - started;
+            s_render_us += took;
+            if (took > s_render_longest_us) s_render_longest_us = took;
+            ++s_rendered_frames;
             mpv_render_context_report_swap(s_mpv_context);
             s_has_rendered_frame = 1;
             s_frames_without_render = 0;
