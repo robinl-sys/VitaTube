@@ -36,6 +36,7 @@ add_executable(${PROJECT_NAME}
     src/youtube/account.c
     src/youtube/history.c
     src/player/video_player.c
+    src/player/stream_ring.c
 )
 
 target_compile_options(${PROJECT_NAME} PRIVATE

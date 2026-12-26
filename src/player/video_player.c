@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "video_player.h"
+#include "stream_ring.h"
 #include "http.h"
 #include "log.h"
 #include "../audio.h"
@@ -57,6 +58,7 @@ static PlayerStage s_stage = PLAYER_STAGE_IDLE;
 static char s_current_url[4096] = {0};
 static char s_current_audio_url[4096] = {0};
 static int s_has_separate_audio = 0;
+static int s_in_memory = 0;         /* HLS; anything else goes through a file */
 static char s_current_video_id[32] = {0};
 static char s_error_msg[160] = {0};
 static char s_mpv_fatal_err[160] = {0};
@@ -116,12 +118,12 @@ static volatile unsigned int s_audio_bytes_downloaded = 0;
 /* Contexto por instancia abierta de protocolo vts:// (soporta vts://stream y vts://audio en paralelo) */
 typedef struct VtsHandle {
     int is_audio;
+    unsigned int reader;    /* of the stream in memory; 0 when it is in a file */
     SceUID fd;
     int64_t pos;
     int64_t fd_pos;
 } VtsHandle;
 
-static SceUID s_io_mutex = -1;
 static int s_keep_paused_on_reload = 0;
 
 static void set_player_error(const char *msg)
@@ -167,11 +169,40 @@ static void log_mem_stats(const char *tag)
            info.size_cdram);
 }
 
+static int64_t vts_read_memory(VtsHandle *h, char *buf, uint64_t nbytes)
+{
+    for (int waits = 0; !s_download_stop; ++waits) {
+        /* looked at first: whatever was written before it was set is found below */
+        const int completed = s_download_completed;
+        int64_t n = stream_ring_read(h->reader, (uint64_t)h->pos, buf, (size_t)nbytes);
+        if (n < 0 && h->reader != stream_ring_reader()) {
+            /* the video is being loaded again from its start; an error now
+             * would be taken for one of the new reader */
+            sceKernelDelayThread(100 * 1000);
+            return 0;
+        }
+        if (n != 0 || completed) {
+            s_vts_waiting_buffer = 0;
+            if (n > 0) {
+                h->pos += n;
+                s_vts_read_pos = (uint64_t)h->pos;
+            } else if (n == 0 && s_download_result <= 0) {
+                n = -1;
+            }
+            return n;
+        }
+        if (waits >= 6) s_vts_waiting_buffer = 1;
+        sceKernelDelayThread(10 * 1000);
+    }
+    return -1;
+}
+
 static int64_t vts_read_fn(void *cookie, char *buf, uint64_t nbytes)
 {
     VtsHandle *h = (VtsHandle *)cookie;
     if (!h || !buf || nbytes == 0) return 0;
     if (s_download_stop) return -1;
+    if (h->reader) return vts_read_memory(h, buf, nbytes);
 
     const char *path = h->is_audio ? CACHE_AUDIO_PATH : CACHE_STREAM_PATH;
     volatile unsigned int *bytes_ptr = h->is_audio ? &s_audio_bytes_downloaded : &s_bytes_downloaded;
@@ -251,6 +282,12 @@ static int64_t vts_seek_fn(void *cookie, int64_t offset)
     VtsHandle *h = (VtsHandle *)cookie;
     if (!h || offset < 0) return MPV_ERROR_UNSUPPORTED;
 
+    if (h->reader) {
+        if (!stream_ring_holds((uint64_t)offset)) return MPV_ERROR_UNSUPPORTED;
+        h->pos = offset;
+        return offset;
+    }
+
     volatile unsigned int *bytes_ptr = h->is_audio ? &s_audio_bytes_downloaded : &s_bytes_downloaded;
     if (offset == 0) {
         h->pos = 0;
@@ -267,6 +304,10 @@ static int64_t vts_size_fn(void *cookie)
 {
     VtsHandle *h = (VtsHandle *)cookie;
     if (!h) return MPV_ERROR_UNSUPPORTED;
+
+    if (h->reader) {
+        return s_download_completed ? (int64_t)stream_ring_written() : MPV_ERROR_UNSUPPORTED;
+    }
 
     volatile unsigned int *bytes_ptr = h->is_audio ? &s_audio_bytes_downloaded : &s_bytes_downloaded;
     volatile int *completed_ptr = h->is_audio ? &s_audio_completed : &s_download_completed;
@@ -294,6 +335,7 @@ static int vts_open_fn(void *user_data, char *uri, mpv_stream_cb_info *info)
     if (!h) return MPV_ERROR_NOMEM;
 
     h->is_audio = (uri && strstr(uri, "audio") != NULL) ? 1 : 0;
+    h->reader = s_in_memory && !h->is_audio ? stream_ring_reader() : 0;
     h->fd = -1;
     h->pos = 0;
     h->fd_pos = 0;
@@ -339,8 +381,9 @@ static int downloader_thread(SceSize args, void *arg)
 
     s_vts_read_pos = 0;
     http_set_stream_read_pos(&s_vts_read_pos, &s_vts_waiting_buffer);
-    int total = http_download_file(s_current_url, CACHE_STREAM_PATH,
-                                   &s_download_stop, &s_bytes_downloaded);
+    int total = s_in_memory
+        ? http_download_hls(s_current_url, stream_ring_write, &s_download_stop, &s_bytes_downloaded)
+        : http_download_file(s_current_url, CACHE_STREAM_PATH, &s_download_stop, &s_bytes_downloaded);
     http_set_stream_read_pos(NULL, NULL);
 
     s_download_result = total;
@@ -526,10 +569,6 @@ int video_player_init(void)
         vt_log(VT_LOG_WARN, "[VideoPlayer] Modulo AUDIOCODEC ya cargado o ret=0x%08X", (unsigned int)ret);
     }
 
-    if (s_io_mutex < 0) {
-        s_io_mutex = sceKernelCreateMutex("VitaTubeVtsMutex", 0, 0, NULL);
-    }
-
     s_status = VPLAYER_IDLE;
     s_stage = PLAYER_STAGE_IDLE;
     s_error_msg[0] = '\0';
@@ -560,10 +599,7 @@ void video_player_shutdown(void)
         vita2d_free_texture(s_render_texture);
         s_render_texture = NULL;
     }
-    if (s_io_mutex >= 0) {
-        sceKernelDeleteMutex(s_io_mutex);
-        s_io_mutex = -1;
-    }
+    stream_ring_shutdown();
 
     sceSysmoduleUnloadModule(SCE_SYSMODULE_AUDIOCODEC);
     sceSysmoduleUnloadModule(SCE_SYSMODULE_AVPLAYER);
@@ -598,6 +634,17 @@ int video_player_open_av(const char *video_url, const char *audio_url)
     if (ensure_mpv_initialized() < 0) {
         set_player_error(i18n_str(STR_ERR_PLAYBACK));
         return -1;
+    }
+
+    s_in_memory = http_is_hls(video_url);
+    if (s_in_memory) {
+        if (stream_ring_init() < 0) {
+            vt_log(VT_LOG_ERROR, "[VideoPlayer] Sin memoria para el buffer de video");
+            log_mem_stats("ring");
+            set_player_error(i18n_str(STR_ERR_PLAYBACK));
+            return -1;
+        }
+        stream_ring_reset();
     }
 
     s_download_stop = 0;
@@ -790,9 +837,28 @@ void video_player_close(void)
     s_notice_timer = 0;
 }
 
+static void request_restart(double target_sec)
+{
+    s_restart_target_ms = target_sec > 0.0 ? (uint64_t)(target_sec * 1000.0) : 0;
+    s_restart_wanted = 1;
+    s_has_queued_seek = 0;
+}
+
 static void video_player_restart_from_buffer_ex(int keep_paused)
 {
     if (!s_mpv || s_bytes_downloaded == 0) return;
+
+    if (s_in_memory && !stream_ring_rewind()) {
+        /* the start is not in memory any more: fetch it again */
+        if (s_loop_enabled) {
+            static char url[sizeof(s_current_url)];
+            snprintf(url, sizeof(url), "%s", s_current_url);
+            video_player_open(url);
+        } else {
+            request_restart((double)http_get_hls_start() / 1000.0);
+        }
+        return;
+    }
 
     vt_log(VT_LOG_INFO, "[VideoPlayer] Reiniciando reproduccion desde 0:00 (buffer=%u bytes paused=%d)...",
            s_bytes_downloaded, keep_paused);
@@ -858,13 +924,6 @@ void video_player_toggle_pause(void)
     } else if (s_status == VPLAYER_COMPLETED && s_bytes_downloaded > 0) {
         video_player_restart_from_buffer();
     }
-}
-
-static void request_restart(double target_sec)
-{
-    s_restart_target_ms = target_sec > 0.0 ? (uint64_t)(target_sec * 1000.0) : 0;
-    s_restart_wanted = 1;
-    s_has_queued_seek = 0;
 }
 
 static void perform_safe_seek_to_sec(double target_sec, const char *mode_label, unsigned int debounce_frames)
@@ -1282,8 +1341,9 @@ void video_player_update(void)
 
             /* En streams vts:// progresivos (HLS MPEG-TS), buscar exactamente a 0:00 puede fallar
              * porque el primer keyframe tiene PTS > 0 o el cache trasero ya descarto el inicio.
-             * Reabrir vts://stream desde el buffer local en disco siempre lleva a 0:00 al instante. */
-            if (target_ms <= 500 && s_bytes_downloaded > 0) {
+             * Reabrir vts://stream desde el buffer local siempre lleva a 0:00 al instante. */
+            if (target_ms <= 500 && s_bytes_downloaded > 0 &&
+                (!s_in_memory || http_hls_is_vod() || stream_ring_holds(0))) {
                 int keep_paused = (s_status == VPLAYER_PAUSED) ? 1 : 0;
                 video_player_restart_from_buffer_ex(keep_paused);
             } else {

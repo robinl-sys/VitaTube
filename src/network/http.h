@@ -1,6 +1,7 @@
 #ifndef HTTP_H
 #define HTTP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define HTTP_RESPONSE_MAX 65536
@@ -50,6 +51,12 @@ int http_get_active_audio_track(char *out_id, unsigned int id_sz,
 const char *http_lang_code_to_spanish(const char *lang);
 int http_is_high_bitrate_stream(void);
 void http_set_stream_read_pos(volatile uint64_t *read_pos_ptr, volatile int *urgent_ptr);
+/* Streams of YouTube in segments (HLS). They are handed on piece by piece; the
+ * function returns fewer bytes than it got to end the download. */
+typedef size_t (*HttpStreamWriter)(const void *data, size_t length, volatile int *stop_flag);
+int http_is_hls(const char *url);
+int http_download_hls(const char *url, HttpStreamWriter writer, volatile int *stop_flag,
+                      volatile unsigned int *bytes_downloaded);
 int http_download_file(const char *url, const char *dest_path, volatile int *stop_flag, volatile unsigned int *bytes_downloaded);
 
 #endif

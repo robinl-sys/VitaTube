@@ -219,7 +219,8 @@ int http_get_binary(const char *url, void *response, unsigned int response_size)
 }
 
 typedef struct {
-    FILE *fp;
+    FILE *fp;                   /* or, for HLS: */
+    HttpStreamWriter writer;
     volatile int *stop_flag;
     volatile unsigned int *bytes_downloaded;
     unsigned int total;
@@ -228,15 +229,16 @@ typedef struct {
 static size_t curl_stream_write_cb(void *ptr, size_t size, size_t nmemb, void *userp)
 {
     CurlStreamDownloadCtx *ctx = (CurlStreamDownloadCtx *)userp;
-    if (!ctx || !ctx->fp) return 0;
+    if (!ctx || (!ctx->fp && !ctx->writer)) return 0;
     if (ctx->stop_flag && *(ctx->stop_flag)) {
         return 0; /* Abortar descarga inmediatamente si el usuario cambio de video */
     }
     size_t realsize = size * nmemb;
     if (realsize == 0) return 0;
-    size_t written = fwrite(ptr, 1, realsize, ctx->fp);
+    size_t written = ctx->writer ? ctx->writer(ptr, realsize, ctx->stop_flag)
+                                 : fwrite(ptr, 1, realsize, ctx->fp);
     if (written > 0) {
-        fflush(ctx->fp);
+        if (ctx->fp) fflush(ctx->fp);
         ctx->total += (unsigned int)written;
         if (ctx->bytes_downloaded) {
             *(ctx->bytes_downloaded) = ctx->total;
@@ -1031,12 +1033,12 @@ static uint16_t ts_detect_video_pid(const uint8_t *v_data, size_t v_start, size_
     return 0x0100;
 }
 
-static size_t mux_write_interleaved_segment_ex(SimpleTsMuxer *mux, FILE *fp,
-                                               uint8_t *v_data, size_t v_len,
-                                               const uint8_t *a_data, size_t a_len,
-                                               int gentle_io)
+static size_t mux_write_interleaved_segment(SimpleTsMuxer *mux, HttpStreamWriter writer,
+                                            uint8_t *v_data, size_t v_len,
+                                            const uint8_t *a_data, size_t a_len,
+                                            volatile int *stop_flag)
 {
-    if (!mux || !fp || !v_data || v_len < 188) return 0;
+    if (!mux || !writer || !v_data || v_len < 188) return 0;
 
     /* Alinear al primer sync byte 0x47 */
     size_t v_start = 0;
@@ -1053,7 +1055,7 @@ static size_t mux_write_interleaved_segment_ex(SimpleTsMuxer *mux, FILE *fp,
     /* Convertir segmento ADTS AAC a paquetes TS */
     size_t a_pkts = (a_data && a_len > 0) ? mux_adts_segment_to_ts_pkts(mux, a_data, a_len) : 0;
 
-    /* Ensamblar todo el segmento en un unico buffer en RAM para escribirlo con pocos fwrite() a ux0 */
+    /* Ensamblar todo el segmento en un unico buffer en RAM */
     size_t need_out = (total_v_pkts + a_pkts + 4) * 188;
     if (need_out > mux->out_cap) {
         size_t new_cap = mux->out_cap ? mux->out_cap * 2 : (512 * 1024);
@@ -1133,29 +1135,7 @@ static size_t mux_write_interleaved_segment_ex(SimpleTsMuxer *mux, FILE *fp,
 
     if (out_off == 0) return 0;
 
-    /* En arranque rapido escribir en bloques de 256 KB; durante reproduccion con colchon,
-     * escribir en bloques suaves de 64 KB con pausa de 4 ms para no saturar ux0: */
-    size_t written_total = 0;
-    const size_t chunk_max = gentle_io ? (64 * 1024) : (256 * 1024);
-    const SceUInt delay_us = gentle_io ? 4000 : 1000;
-    while (written_total < out_off) {
-        size_t rem = out_off - written_total;
-        size_t chunk = (rem > chunk_max) ? chunk_max : rem;
-        size_t w = fwrite(dst + written_total, 1, chunk, fp);
-        if (w == 0) break;
-        written_total += w;
-        if (written_total < out_off) {
-            sceKernelDelayThread(delay_us);
-        }
-    }
-    return written_total;
-}
-
-static size_t mux_write_interleaved_segment(SimpleTsMuxer *mux, FILE *fp,
-                                            uint8_t *v_data, size_t v_len,
-                                            const uint8_t *a_data, size_t a_len)
-{
-    return mux_write_interleaved_segment_ex(mux, fp, v_data, v_len, a_data, a_len, 0);
+    return writer(dst, out_off, stop_flag);
 }
 
 static int extract_attr_quoted(const char *line, const char *key, char *out, size_t out_sz)
@@ -1995,7 +1975,7 @@ static HlsVidPool *hls_vid_pool_start(char **v_segs, int total_segs, const char 
     return pool;
 }
 
-static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
+static int http_download_file_hls_vod_mux(CURL *curl, HttpStreamWriter writer, const char *ua,
                                           const char *vid_pl_url, const char *aud_pl_url,
                                           volatile int *stop_flag,
                                           volatile unsigned int *bytes_downloaded)
@@ -2123,17 +2103,15 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                 uint64_t rpos_now = s_stream_read_pos_ptr ? *s_stream_read_pos_ptr : 0;
                 int playback_started = (rpos_now > 0);
                 int is_urgent = (s_stream_urgent_ptr && *s_stream_urgent_ptr);
-                int gentle_io = (playback_started && !is_urgent);
 
                 if (slot_state == 2 && vlen > 0) {
                     consecutive_err = 0;
-                    size_t w = mux_write_interleaved_segment_ex(&mux, fp,
-                                                                vid_pool->slots[si].buf.buf, (size_t)vlen,
-                                                                a_ptr,
-                                                                (alen > 0) ? (size_t)alen : 0,
-                                                                gentle_io);
+                    size_t w = mux_write_interleaved_segment(&mux, writer,
+                                                             vid_pool->slots[si].buf.buf, (size_t)vlen,
+                                                             a_ptr,
+                                                             (alen > 0) ? (size_t)alen : 0,
+                                                             stop_flag);
                     if (w > 0) {
-                        fflush(fp);
                         total_written += (unsigned int)w;
                         if (bytes_downloaded) *bytes_downloaded = total_written;
                     }
@@ -2163,9 +2141,9 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                     vid_pool->worker_speed_cap = 0;
                 }
 
-                /* Control de ritmo (backpressure): mantener hasta ~12 MB en disco por delante
+                /* Control de ritmo (backpressure): mantener hasta ~12 MB por delante
                  * de la posicion de lectura de mpv (mas 8 MB en RAM de mpv = ~20 MB totales)
-                 * y pausar hasta bajar de ~8 MB para dejar CPU/ux0 completamente libres. */
+                 * y pausar hasta bajar de ~8 MB para dejar la CPU libre. */
                 uint64_t ahead_now = ((uint64_t)total_written > rpos_now) ? ((uint64_t)total_written - rpos_now) : 0;
                 if (s_stream_read_pos_ptr && ahead_now >= 12ULL * 1024ULL * 1024ULL) {
                     while (!stop_flag || !(*stop_flag)) {
@@ -2236,12 +2214,12 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                 }
                 consecutive_err = 0;
 
-                size_t w = mux_write_interleaved_segment(&mux, fp,
+                size_t w = mux_write_interleaved_segment(&mux, writer,
                                                          v_buf.buf, (size_t)vlen,
                                                          a_ptr,
-                                                         (alen > 0) ? (size_t)alen : 0);
+                                                         (alen > 0) ? (size_t)alen : 0,
+                                                         stop_flag);
                 if (w > 0) {
-                    fflush(fp);
                     total_written += (unsigned int)w;
                     if (bytes_downloaded) *bytes_downloaded = total_written;
                 }
@@ -2351,12 +2329,12 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
                     break;
                 }
 
-                size_t w = mux_write_interleaved_segment(&mux, fp,
+                size_t w = mux_write_interleaved_segment(&mux, writer,
                                                          v_buf.buf, (size_t)vlen,
                                                          a_ptr,
-                                                         (alen > 0) ? (size_t)alen : 0);
+                                                         (alen > 0) ? (size_t)alen : 0,
+                                                         stop_flag);
                 if (w > 0) {
-                    fflush(fp);
                     total_written += (unsigned int)w;
                     if (bytes_downloaded) *bytes_downloaded = total_written;
                 }
@@ -2383,19 +2361,18 @@ static int http_download_file_hls_vod_mux(CURL *curl, FILE *fp, const char *ua,
     return (int)total_written;
 }
 
-static int http_download_file_hls(const char *manifest_url, const char *dest_path,
-                                  volatile int *stop_flag,
-                                  volatile unsigned int *bytes_downloaded)
+int http_is_hls(const char *url)
 {
-    FILE *fp = fopen(dest_path, "wb");
-    if (!fp) return -1;
-    setvbuf(fp, NULL, _IONBF, 0);
+    return strstr(url, ".m3u8") != NULL ||
+           strstr(url, "/hls_variant/") != NULL ||
+           strstr(url, "/hls_playlist/") != NULL;
+}
 
+int http_download_hls(const char *manifest_url, HttpStreamWriter writer,
+                      volatile int *stop_flag, volatile unsigned int *bytes_downloaded)
+{
     CURL *curl = curl_easy_init();
-    if (!curl) {
-        fclose(fp);
-        return -1;
-    }
+    if (!curl) return -1;
 
     const char *ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
     if (strstr(manifest_url, "c=IOS") != NULL) {
@@ -2411,7 +2388,6 @@ static int http_download_file_hls(const char *manifest_url, const char *dest_pat
         vt_log(VT_LOG_WARN, "[HTTP-HLS] Fallo al obtener manifiesto maestro");
         free(m_buf.buf);
         curl_easy_cleanup(curl);
-        fclose(fp);
         return 0;
     }
 
@@ -2428,7 +2404,6 @@ static int http_download_file_hls(const char *manifest_url, const char *dest_pat
             vt_log(VT_LOG_WARN, "[HTTP-HLS] No se encontro variante H.264+AAC usable en el manifiesto");
             free(m_buf.buf);
             curl_easy_cleanup(curl);
-            fclose(fp);
             return 0;
         }
         vt_log(VT_LOG_INFO, "[HTTP-HLS] Variante %s seleccionada: %dx%d @%dfps (calidad<=%up)",
@@ -2440,23 +2415,22 @@ static int http_download_file_hls(const char *manifest_url, const char *dest_pat
         vt_log(VT_LOG_WARN, "[HTTP-HLS] Manifiesto no reconocido");
         free(m_buf.buf);
         curl_easy_cleanup(curl);
-        fclose(fp);
         return 0;
     }
 
     /* Si es VOD dual-track (VISIONOS), descargar y muxear video .ts + audio AAC en tiempo real */
     if (is_dual) {
         free(m_buf.buf);
-        int res = http_download_file_hls_vod_mux(curl, fp, ua, media_url, audio_url,
+        int res = http_download_file_hls_vod_mux(curl, writer, ua, media_url, audio_url,
                                                  stop_flag, bytes_downloaded);
         curl_easy_cleanup(curl);
-        fclose(fp);
         return res;
     }
 
     /* Directo en vivo muxed (.ts ya trae H.264 + AAC) */
     CurlStreamDownloadCtx sctx;
-    sctx.fp = fp;
+    sctx.fp = NULL;
+    sctx.writer = writer;
     sctx.stop_flag = stop_flag;
     sctx.bytes_downloaded = bytes_downloaded;
     sctx.total = 0;
@@ -2553,7 +2527,6 @@ static int http_download_file_hls(const char *manifest_url, const char *dest_pat
     vt_log(VT_LOG_INFO, "[HTTP-HLS] Sesion HLS finalizada (bytes=%u)", sctx.total);
     free(m_buf.buf);
     curl_easy_cleanup(curl);
-    fclose(fp);
     return (int)sctx.total;
 }
 
@@ -2561,12 +2534,6 @@ static int http_download_file_curl(const char *url, const char *dest_path,
                                    volatile int *stop_flag,
                                    volatile unsigned int *bytes_downloaded)
 {
-    if (strstr(url, ".m3u8") != NULL ||
-        strstr(url, "/hls_variant/") != NULL ||
-        strstr(url, "/hls_playlist/") != NULL) {
-        return http_download_file_hls(url, dest_path, stop_flag, bytes_downloaded);
-    }
-
     FILE *fp = fopen(dest_path, "wb");
     if (!fp) return -1;
     setvbuf(fp, NULL, _IONBF, 0);
@@ -2579,6 +2546,7 @@ static int http_download_file_curl(const char *url, const char *dest_path,
 
     CurlStreamDownloadCtx ctx;
     ctx.fp = fp;
+    ctx.writer = NULL;
     ctx.stop_flag = stop_flag;
     ctx.bytes_downloaded = bytes_downloaded;
     ctx.total = 0;
