@@ -15,7 +15,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=pthread_create 
 
 set(VITA_APP_NAME "VitaTube")
 set(VITA_TITLEID "VTTB00001")
-set(VITA_VERSION "00.30")
+set(VITA_VERSION "00.35")
 
 add_executable(${PROJECT_NAME}
     src/main.c

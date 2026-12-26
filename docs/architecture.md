@@ -18,8 +18,9 @@ vita2d interface (src/ui/)
 ## Playback and performance
 
 - HLS manifests and segments are downloaded with libcurl over a 4 MB `sceNet` pool. H.264 video and AAC audio are interleaved by timestamp into MPEG-TS in real time and passed to libmpv through a `vts://` protocol. In between it is kept in 32 MB of memory (`stream_ring.c`), not on the memory card; a jump out of what is held opens the stream again at the new position.
-- Video is decoded in hardware (`hwdec=vita`) and drawn at 960x544.
-- Download and muxing threads run on core 2, leaving core 0 for rendering and core 1 for libmpv and audio.
+- Video is decoded in hardware (`hwdec=vita`) and drawn at 960x544. The main loop does not wait for a frame to be due (`MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME` is 0), as it would then miss changes of the screen.
+- Core 0 is left for drawing. Download and muxing threads run on core 2, the threads of libmpv and FFmpeg on cores 1 and 2, and the one that hands over the sound on core 1 before all others (`threads.c`).
+- When a video is closed, the log gets a line that starts with `[VideoPlayer] Playback:`, with dropped frames, stalls and drawing times.
 - The app uses a 192 MB heap, a 2 MB stack and the stock clocks (444 MHz CPU, 222 MHz GPU and bus, 166 MHz crossbar).
 - Live streams start at the live edge, at 480p and 30 fps for stability.
 

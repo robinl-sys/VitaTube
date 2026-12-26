@@ -33,6 +33,7 @@ This repository is a fork of [DIGP1/VitaTube](https://github.com/DIGP1/VitaTube)
 - Smooth touch scrolling, with an option to turn off the rear touch pad
 - A region setting for Trending and the signed-out Home feed
 - Confirm and back buttons follow the console's setting (relevant for Japanese consoles)
+- Smoother playback, above all at 60 fps, with the video kept in memory instead of on the memory card
 - Thumbnails are cached on the memory card
 - A redesigned player with larger buttons, real suggested videos, autoplay and a left-handed mode
 - A search screen with a phone-like keyboard for each language, within reach of the thumb on the right or on the left

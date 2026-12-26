@@ -1,6 +1,6 @@
 # More screenshots
 
-These come from the original project and show its earlier layout, in Spanish.
+Apart from the search, these come from the original project and show its earlier layout, in Spanish.
 
 ## Search
 
