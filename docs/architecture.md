@@ -38,11 +38,13 @@ vita2d interface (src/ui/)
 | `src/ui/home.c` | Screens, touch and button handling, Shorts and player interface |
 | `src/ui/text.c` | Text rendering: Noto Sans and Noto Emoji from `assets/fonts` (the emoji font is a cut-down copy with U+1F000 to U+1FAFF moved to U+E000), Japanese, Korean and Chinese from the system fonts |
 | `src/ui/shape.c` | Layout of Thai, Arabic, Hebrew and Devanagari with HarfBuzz, drawn from a texture of its own; `text.c` puts right-to-left text into order with FriBidi |
+| `src/ui/svg.c` | Draws SVG files into textures with NanoSVG (`src/ui/nanosvg/`), used for the logo |
 | `src/ui/names.c` | Alphabetical order of channel names |
 | `src/youtube/youtube.c` | Settings, catalogue, subscriptions, ratings, streams and thumbnail cache |
 | `src/youtube/account.c` | The signed-in account: subscriptions, likes, "Watch later", name and picture |
 | `src/youtube/history.c` | Local watch history |
 | `src/network/http.c` | HTTP client, parallel HLS download and MPEG-TS muxer |
 | `src/player/video_player.c` | libmpv player |
-| `assets/` | Icon, LiveArea files, button icons and fonts |
+| `assets/` | Logo, LiveArea files, button icons and fonts |
+| `assets/logo/` | The logo as SVG, see [Changing the logo](building.md#changing-the-logo) |
 | `build/vita-media/` | Prebuilt libmpv, FFmpeg and Jansson |

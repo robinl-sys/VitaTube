@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="460" viewBox="0 0 64 46">
+  <!-- The app reads this file itself: plain shapes only, no linked files, no CSS -->
+  <rect x="0" y="0" width="64" height="46" rx="11" ry="11" fill="#ff0000"/>
+  <path d="M25 12.5 L44 23 L25 33.5 Z" fill="#ffffff"/>
+</svg>

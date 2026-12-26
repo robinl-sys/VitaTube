@@ -25,6 +25,7 @@
 #include "audio.h"
 #include "video_player.h"
 #include "text.h"
+#include "svg.h"
 
 #define CARD_COLUMNS 2
 #define CARD_ROWS 2
@@ -116,19 +117,42 @@ static int draw_ui_icon(UiIconId id, float cx, float cy, float max_size, unsigne
     return 1;
 }
 
-static void draw_youtube_logo_icon(float cx, float cy, float width)
+/* The logo, drawn from its SVGs at the sizes it is shown at. */
+#define LOGO_PLAY "app0:assets/logo/play.svg"
+#define LOGO_TEXT "app0:assets/logo/text.svg"
+#define LOGO_W 42
+#define SPLASH_PLAY_W 160
+#define SPLASH_TEXT_W 356
+#define SPLASH_GAP 36
+static vita2d_texture *s_logo, *s_splash_play, *s_splash_text;
+
+/* On whole pixels, so that the edges stay sharp. */
+static void draw_logo(const vita2d_texture *logo, float cx, float cy)
 {
-    if (s_ui_icons[UI_ICON_YOUTUBE]) {
-        float h = width * (s_ui_icon_meta[UI_ICON_YOUTUBE].crop_h / s_ui_icon_meta[UI_ICON_YOUTUBE].crop_w);
-        /* Fondo blanco central detras del triangulo transparente para conservar el play blanco */
-        vita2d_draw_rectangle(cx - width * 0.24f, cy - h * 0.28f, width * 0.48f, h * 0.56f,
-                              RGBA8(255, 255, 255, 255));
-        draw_ui_icon(UI_ICON_YOUTUBE, cx, cy, width, RGBA8(255, 0, 0, 255));
-    }
+    if (!logo) return;
+    vita2d_draw_texture(logo, floorf(cx - (float)vita2d_texture_get_width(logo) * 0.5f + 0.5f),
+                        floorf(cy - (float)vita2d_texture_get_height(logo) * 0.5f + 0.5f));
+}
+
+static void draw_splash_logo(void)
+{
+    const float logo_cy = 236.0f;
+    const float logo_x = (960 - SPLASH_PLAY_W - SPLASH_GAP - SPLASH_TEXT_W) * 0.5f;
+    draw_logo(s_splash_play, logo_x + SPLASH_PLAY_W * 0.5f, logo_cy);
+    draw_logo(s_splash_text, logo_x + SPLASH_PLAY_W + SPLASH_GAP + SPLASH_TEXT_W * 0.5f, logo_cy);
+}
+
+static void free_logo(vita2d_texture **logo)
+{
+    if (*logo) vita2d_free_texture(*logo);
+    *logo = NULL;
 }
 
 static void load_button_icons(void)
 {
+    if (!s_logo) s_logo = svg_load(LOGO_PLAY, LOGO_W);
+    if (!s_splash_play) s_splash_play = svg_load(LOGO_PLAY, SPLASH_PLAY_W);
+    if (!s_splash_text) s_splash_text = svg_load(LOGO_TEXT, SPLASH_TEXT_W);
     int btn_loaded = 0;
     for (int i = 0; i < BTN_ICON_COUNT; i++) {
         if (!s_btn_icons[i]) {
@@ -161,6 +185,9 @@ static void load_button_icons(void)
 
 static void free_button_icons(void)
 {
+    free_logo(&s_logo);
+    free_logo(&s_splash_play);
+    free_logo(&s_splash_text);
     for (int i = 0; i < BTN_ICON_COUNT; i++) {
         if (s_btn_icons[i]) {
             vita2d_free_texture(s_btn_icons[i]);
@@ -4613,7 +4640,7 @@ static void draw_account_view(void)
     /* logo and title together in the middle */
     const char *title = i18n_str(STR_OAUTH_TITLE);
     float left = ACCOUNT_CX - (54.0f + (float)text_width(0.88f, title)) * 0.5f;
-    draw_youtube_logo_icon(left + 21.0f, 82.0f, 42.0f);
+    draw_logo(s_logo, left + 21.0f, 82.0f);
     draw_text(left + 54.0f, 91.0f, front, 0.88f, title);
     vita2d_draw_rectangle(ACCOUNT_X + 24.0f, 118.0f, ACCOUNT_W - 48.0f, 1.0f,
                           RGBA8(55, 55, 65, 255));
@@ -10717,28 +10744,13 @@ void home_draw(void)
 
         vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(15, 15, 15, 255));
 
-        /* Logo oficial VitaTube (icono YouTube rojo con triangulo blanco + texto VitaTube) */
-        float icon_w = 70.0f;
-        float icon_h = 48.0f;
-        float gap = 16.0f;
-        float text_scale = 1.35f;
-        float text_w = (float)text_width(text_scale, "VitaTube");
-        float total_w = icon_w + gap + text_w;
-
-        float start_x = (960.0f - total_w) * 0.5f;
-        float icon_y = 220.0f;
-
-        draw_youtube_logo_icon(start_x + icon_w * 0.5f, icon_y + icon_h * 0.5f, icon_w);
-
-        /* Texto VitaTube alineado horizontal y verticalmente con la píldora */
-        draw_text(start_x + icon_w + gap, icon_y + icon_h * 0.5f + 13.0f,
-                  RGBA8(255, 255, 255, 255), text_scale, "VitaTube");
+        draw_splash_logo();
 
         /* Texto animado de carga centrado abajo en el idioma activo */
         float load_scale = 0.75f;
         float load_w = (float)text_width(load_scale, load_full);
         float load_x = (960.0f - load_w) * 0.5f;
-        draw_text(load_x, icon_y + icon_h + 55.0f, RGBA8(185, 188, 198, 255),
+        draw_text(load_x, 364.0f, RGBA8(185, 188, 198, 255),
                   load_scale, load_cur);
         return;
     }
@@ -10796,7 +10808,7 @@ void home_draw(void)
 
     /* logo and name, right-aligned and centred on the search pill */
     float name_x = 940.0f - (float)text_width(0.95f, "VitaTube");
-    draw_youtube_logo_icon(name_x - 29.0f, 26.0f, 42.0f);
+    draw_logo(s_logo, name_x - 29.0f, 26.0f);
     draw_text(name_x, 36.0f, RGBA8(255, 255, 255, 255), 0.95f, "VitaTube");
 
     /* 2. Barra lateral (Sidebar): Iconos PNG limpios (solido activo, lineas inactivo) */

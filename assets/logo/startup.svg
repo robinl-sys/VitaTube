@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="280" height="158" viewBox="0 0 280 158">
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.7">
+      <stop offset="0" stop-color="#1a1a1d"/>
+      <stop offset="1" stop-color="#0c0c0e"/>
+    </radialGradient>
+  </defs>
+  <rect x="5.5" y="5.5" width="269" height="147" rx="16" fill="url(#glow)" stroke="#3a3a40"/>
+  <image href="play.svg" xlink:href="play.svg" x="85" y="21" width="110" height="79.06"/>
+  <image href="text.svg" xlink:href="text.svg" x="77" y="111" width="126" height="22.34"/>
+</svg>

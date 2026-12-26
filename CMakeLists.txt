@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
     src/ui/home.c
     src/ui/text.c
     src/ui/shape.c
+    src/ui/svg.c
     src/ui/names.c
     src/network/http.c
     src/network/tls.c
@@ -108,6 +109,27 @@ target_link_libraries(${PROJECT_NAME}
     m
 )
 
+# The pictures the console itself shows are drawn from assets/logo/*.svg. It only
+# takes PNGs with a palette (8 bits per pixel), which is what pngquant writes.
+find_program(RSVG_CONVERT rsvg-convert)
+find_program(PNGQUANT pngquant)
+if(NOT RSVG_CONVERT OR NOT PNGQUANT)
+    message(FATAL_ERROR "rsvg-convert and pngquant are needed to draw the logo. "
+        "Debian/Ubuntu: apt install librsvg2-bin pngquant. Fedora: dnf install librsvg2-tools pngquant")
+endif()
+set(LOGO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets/logo)
+set(LOGO_OUT ${CMAKE_CURRENT_BINARY_DIR}/logo)
+file(MAKE_DIRECTORY ${LOGO_OUT})
+foreach(picture icon0 startup bg)
+    add_custom_command(OUTPUT ${LOGO_OUT}/${picture}.png
+        COMMAND ${RSVG_CONVERT} -o ${LOGO_OUT}/${picture}.rgba.png ${LOGO_DIR}/${picture}.svg
+        COMMAND ${PNGQUANT} --force --speed 1 --output ${LOGO_OUT}/${picture}.png 256 ${LOGO_OUT}/${picture}.rgba.png
+        DEPENDS ${LOGO_DIR}/${picture}.svg ${LOGO_DIR}/play.svg ${LOGO_DIR}/text.svg
+        COMMENT "Drawing ${picture}.png"
+        VERBATIM
+    )
+endforeach()
+
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE NOASLR)
 vita_create_vpk(${PROJECT_NAME}.vpk
@@ -115,7 +137,9 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     ${PROJECT_NAME}.self
     VERSION ${VITA_VERSION}
     NAME ${VITA_APP_NAME}
-    FILE assets/icon0.png sce_sys/icon0.png
+    FILE ${LOGO_OUT}/icon0.png sce_sys/icon0.png
+    FILE assets/logo/play.svg assets/logo/play.svg
+    FILE assets/logo/text.svg assets/logo/text.svg
     FILE assets/fonts/NotoSans-Medium.ttf assets/fonts/NotoSans-Medium.ttf
     FILE assets/fonts/NotoSans-LICENSE.txt assets/fonts/NotoSans-LICENSE.txt
     FILE assets/fonts/NotoEmoji-VitaTube.ttf assets/fonts/NotoEmoji-VitaTube.ttf
@@ -126,7 +150,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk
     FILE assets/fonts/NotoSansDevanagari-Medium.ttf assets/fonts/NotoSansDevanagari-Medium.ttf
     FILE assets/fonts/NotoSansScripts-LICENSE.txt assets/fonts/NotoSansScripts-LICENSE.txt
     FILE assets/certs/google-roots.pem assets/certs/google-roots.pem
-    FILE assets/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
-    FILE assets/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+    FILE ${LOGO_OUT}/bg.png sce_sys/livearea/contents/bg.png
+    FILE ${LOGO_OUT}/startup.png sce_sys/livearea/contents/startup.png
     FILE assets/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
 )

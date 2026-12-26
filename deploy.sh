@@ -39,9 +39,9 @@ for attempt in range(1, 4):
         with open(self_path, 'rb') as f:
             ftp.storbinary(f'STOR /ux0:/app/{title_id}/eboot.bin', f)
         assets = [
-            ('assets/icon0.png', f'/ux0:/app/{title_id}/sce_sys/icon0.png', f'/ur0:/appmeta/{title_id}/icon0.png'),
-            ('assets/livearea/contents/bg.png', f'/ux0:/app/{title_id}/sce_sys/livearea/contents/bg.png', f'/ur0:/appmeta/{title_id}/livearea/contents/bg.png'),
-            ('assets/livearea/contents/startup.png', f'/ux0:/app/{title_id}/sce_sys/livearea/contents/startup.png', f'/ur0:/appmeta/{title_id}/livearea/contents/startup.png'),
+            ('build/logo/icon0.png', f'/ux0:/app/{title_id}/sce_sys/icon0.png', f'/ur0:/appmeta/{title_id}/icon0.png'),
+            ('build/logo/bg.png', f'/ux0:/app/{title_id}/sce_sys/livearea/contents/bg.png', f'/ur0:/appmeta/{title_id}/livearea/contents/bg.png'),
+            ('build/logo/startup.png', f'/ux0:/app/{title_id}/sce_sys/livearea/contents/startup.png', f'/ur0:/appmeta/{title_id}/livearea/contents/startup.png'),
             ('assets/livearea/contents/template.xml', f'/ux0:/app/{title_id}/sce_sys/livearea/contents/template.xml', f'/ur0:/appmeta/{title_id}/livearea/contents/template.xml'),
         ]
         for local_path, app_dest, meta_dest in assets:
