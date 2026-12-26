@@ -57,6 +57,8 @@
 #define SIDEBAR_CHANNELS 6
 #define SIDEBAR_PLAYLISTS 7
 #define SIDEBAR_ITEMS 8
+/* The account picture above them. It opens the account window, not a page. */
+#define SIDEBAR_ACCOUNT SIDEBAR_ITEMS
 #define ONLINE_VIDEO_CAPACITY 96
 #define FEED_FETCH_CAPACITY 24
 #define THUMBNAIL_BUFFER_SIZE 131072
@@ -405,12 +407,15 @@ static float sidebar_slot_y(unsigned int slot)
     return slot == SIDEBAR_ITEMS - 1 ? 485.0f : 82.0f + (float)slot * 57.0f;
 }
 
-/* The item that is `step` places further down, round the end. */
+/* The item one place further down (`step` 1) or up (-1). Going round the end
+ * leads over the account picture. */
 static unsigned int sidebar_neighbour(unsigned int item, int step)
 {
+    if (item == SIDEBAR_ACCOUNT) return sidebar_order[step > 0 ? 0 : SIDEBAR_ITEMS - 1];
     unsigned int slot = 0;
     while (slot < SIDEBAR_ITEMS - 1 && sidebar_order[slot] != item) ++slot;
-    return sidebar_order[(slot + SIDEBAR_ITEMS + (unsigned int)step) % SIDEBAR_ITEMS];
+    if (slot == (step > 0 ? SIDEBAR_ITEMS - 1 : 0)) return SIDEBAR_ACCOUNT;
+    return sidebar_order[slot + (unsigned int)step];
 }
 
 static int sidebar_hit_index(int y)
@@ -8079,15 +8084,7 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
     if (sidebar_active) {
         if (pressed & SCE_CTRL_UP) {
             audio_play_nav();
-            if (selected_sidebar == 0) {
-                account_view = 1;
-                sidebar_active = 0;
-                account_status = youtube_is_logged_in()
-                    ? "Sesion guardada en esta consola"
-                    : "Inicia sesion o registrate";
-            } else {
-                selected_sidebar = sidebar_neighbour(selected_sidebar, -1);
-            }
+            selected_sidebar = sidebar_neighbour(selected_sidebar, -1);
         } else if (pressed & SCE_CTRL_DOWN) {
             audio_play_nav();
             selected_sidebar = sidebar_neighbour(selected_sidebar, 1);
@@ -8096,6 +8093,14 @@ void home_update(unsigned int pressed, const SceTouchData *touch, const SceTouch
             sidebar_active = 0;
         } else if (pressed & SCE_CTRL_CROSS) {
             audio_play_select();
+            if (selected_sidebar == SIDEBAR_ACCOUNT) {
+                /* the picture stays selected for when the window is closed */
+                account_view = 1;
+                account_status = youtube_is_logged_in()
+                    ? "Sesion guardada en esta consola"
+                    : "Inicia sesion o registrate";
+                return;
+            }
             switch_to_sidebar_view(selected_sidebar);
             /* this press is used up: it must not also act inside the new view */
             pressed &= ~SCE_CTRL_CROSS;
@@ -10241,6 +10246,9 @@ static float compute_short_progress(const YoutubeVideo *v)
 static void draw_header_avatar(void)
 {
     draw_account_picture(28.0f, 26.0f, 20.0f, RGBA8(15, 15, 15, 255));
+    if (sidebar_active && selected_sidebar == SIDEBAR_ACCOUNT) {
+        draw_rounded_outline(5.0f, 3.0f, 46.0f, 46.0f, 23.0f, 3.0f, RGBA8(255, 255, 255, 255));
+    }
 }
 
 static void draw_autoplay(void)
