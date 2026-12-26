@@ -95,6 +95,12 @@ static volatile int s_vts_waiting_buffer = 0;
 static volatile uint64_t s_vts_read_pos = 0;
 static unsigned int s_frames_without_render = 0;
 
+/* for the log: how well the video played */
+static int64_t s_dropped_vo, s_dropped_decoder;
+static uint64_t s_played_us, s_stalled_us, s_counted_at;
+static unsigned int s_stalls, s_played_frames;
+static int s_stalled;
+
 /* Hilos de descarga progresiva (video + audio opcional DASH) */
 static SceUID s_download_thread_id = -1;
 static volatile int s_download_stop = 0;
@@ -430,6 +436,8 @@ static int ensure_mpv_initialized(void)
         mpv_observe_property(s_mpv, 5, "seeking", MPV_FORMAT_FLAG);
         mpv_observe_property(s_mpv, 6, "paused-for-cache", MPV_FORMAT_FLAG);
         mpv_observe_property(s_mpv, 7, "core-idle", MPV_FORMAT_FLAG);
+        mpv_observe_property(s_mpv, 8, "frame-drop-count", MPV_FORMAT_INT64);
+        mpv_observe_property(s_mpv, 9, "decoder-frame-drop-count", MPV_FORMAT_INT64);
         vt_log(VT_LOG_INFO, "[VideoPlayer] Paso 1.4: mpv_initialize() OK");
 
         int cb_ret = mpv_stream_cb_add_ro(s_mpv, "vts", NULL, vts_open_fn);
@@ -684,8 +692,41 @@ int video_player_open(const char *stream_url)
     return video_player_open_av(stream_url, NULL);
 }
 
+static void log_playback(void)
+{
+    unsigned int height = 0, fps = 0;
+    if (s_played_us < 1000000) return;
+    http_get_active_quality(&height, &fps);
+    vt_log(VT_LOG_INFO, "[VideoPlayer] Playback: %us at %up%u, dropped %d (output) + %d (decoder), "
+           "stalled %u times for %u ms, screen at %u fps",
+           (unsigned int)(s_played_us / 1000000), height, fps, (int)s_dropped_vo, (int)s_dropped_decoder,
+           s_stalls, (unsigned int)(s_stalled_us / 1000),
+           (unsigned int)(s_played_frames * 1000000ULL / s_played_us));
+}
+
+static void count_playback(void)
+{
+    const uint64_t now = sceKernelGetProcessTimeWide();
+    const uint64_t passed = now - s_counted_at;
+    int stalled;
+    s_counted_at = now;
+    if (passed > 1000000) return;
+    if (s_status != VPLAYER_PLAYING || !s_has_rendered_frame || s_obs_paused || s_obs_eof || s_obs_seeking) return;
+    ++s_played_frames;
+    s_played_us += passed;
+    stalled = video_player_is_rebuffering();
+    if (stalled) s_stalled_us += passed;
+    if (stalled && !s_stalled) ++s_stalls;
+    s_stalled = stalled;
+}
+
 void video_player_close(void)
 {
+    log_playback();
+    s_dropped_vo = s_dropped_decoder = 0;
+    s_played_us = s_stalled_us = 0;
+    s_stalls = s_played_frames = 0;
+    s_stalled = 0;
     s_download_stop = 1;
 
     if (s_mpv) {
@@ -1193,6 +1234,10 @@ void video_player_update(void)
                     s_obs_paused_for_cache = (*(int *)prop->data) ? 1 : 0;
                 } else if (event->reply_userdata == 7 && prop->format == MPV_FORMAT_FLAG) {
                     s_obs_core_idle = (*(int *)prop->data) ? 1 : 0;
+                } else if (event->reply_userdata == 8 && prop->format == MPV_FORMAT_INT64) {
+                    s_dropped_vo = *(int64_t *)prop->data;
+                } else if (event->reply_userdata == 9 && prop->format == MPV_FORMAT_INT64) {
+                    s_dropped_decoder = *(int64_t *)prop->data;
                 }
                 break;
             }
@@ -1284,6 +1329,8 @@ void video_player_update(void)
             s_stage = PLAYER_STAGE_PLAYING;
         }
     }
+
+    count_playback();
 
     /* 4. Renderizar cuadro al FBO solo cuando libmpv reporta frame nuevo */
     if (s_redraw_needed) {
