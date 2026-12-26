@@ -47,6 +47,7 @@ vita2d interface (src/ui/)
 | `src/player/video_player.c` | libmpv player |
 | `src/player/stream_ring.c` | The part of the video that is held in memory |
 | `src/player/threads.c` | Which cores the threads of libmpv run on |
+| `src/player/format.c` | Makes up for number formats that the C library of the Vita lacks |
 | `assets/` | Logo, LiveArea files, button icons and fonts |
 | `assets/logo/` | The logo as SVG, see [Changing the logo](building.md#changing-the-logo) |
 | `build/vita-media/` | Prebuilt libmpv, FFmpeg and Jansson |

@@ -10,8 +10,8 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 # Reserva espacio en el segmento 0 para los metadatos de SCE inyectados por vita-elf-create
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--defsym,__sce_headroom=0x8000")
-# src/player/threads.c
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=pthread_create -Wl,--wrap=sceAudioOutOutput")
+# src/player/threads.c and src/player/format.c
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=pthread_create -Wl,--wrap=sceAudioOutOutput -Wl,--wrap=vsnprintf")
 
 set(VITA_APP_NAME "VitaTube")
 set(VITA_TITLEID "VTTB00001")
@@ -38,6 +38,7 @@ add_executable(${PROJECT_NAME}
     src/youtube/account.c
     src/youtube/history.c
     src/player/video_player.c
+    src/player/format.c
     src/player/stream_ring.c
     src/player/threads.c
 )
