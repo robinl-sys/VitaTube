@@ -45,6 +45,7 @@ void app_init(void)
 {
     vita2d_init_advanced(FRAME_POOLS * FRAME_POOL_BYTES);
     vita2d_set_clear_color(RGBA8(20, 20, 28, 255));
+    home_show_splash();
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);

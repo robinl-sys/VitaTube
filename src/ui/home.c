@@ -142,6 +142,19 @@ static void draw_splash_logo(void)
     draw_logo(s_splash_text, logo_x + SPLASH_PLAY_W + SPLASH_GAP + SPLASH_TEXT_W * 0.5f, logo_cy);
 }
 
+/* The first picture, shown while the rest of the app starts. */
+void home_show_splash(void)
+{
+    if (!s_splash_play) s_splash_play = svg_load(LOGO_PLAY, SPLASH_PLAY_W);
+    if (!s_splash_text) s_splash_text = svg_load(LOGO_TEXT, SPLASH_TEXT_W);
+    vita2d_start_drawing();
+    vita2d_clear_screen();
+    vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(15, 15, 15, 255));
+    draw_splash_logo();
+    vita2d_end_drawing();
+    vita2d_swap_buffers();
+}
+
 static void free_logo(vita2d_texture **logo)
 {
     if (*logo) vita2d_free_texture(*logo);
@@ -151,8 +164,6 @@ static void free_logo(vita2d_texture **logo)
 static void load_button_icons(void)
 {
     if (!s_logo) s_logo = svg_load(LOGO_PLAY, LOGO_W);
-    if (!s_splash_play) s_splash_play = svg_load(LOGO_PLAY, SPLASH_PLAY_W);
-    if (!s_splash_text) s_splash_text = svg_load(LOGO_TEXT, SPLASH_TEXT_W);
     int btn_loaded = 0;
     for (int i = 0; i < BTN_ICON_COUNT; i++) {
         if (!s_btn_icons[i]) {

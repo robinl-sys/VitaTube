@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <time.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/rtc.h>
 
 
 static char region_code[3] = "US";
@@ -499,11 +500,12 @@ static void detect_region(void)
     }
 }
 
-static void thumb_cache_prune(void);
+static void thumb_cache_start_prune(void);
+static void thumb_cache_stop_prune(void);
 
 int youtube_init(void)
 {
-    thumb_cache_prune();
+    thumb_cache_start_prune();
 
     load_config();
     auth_username[0] = 0;
@@ -528,6 +530,7 @@ int youtube_init(void)
 
 void youtube_shutdown(void)
 {
+    thumb_cache_stop_prune();
     account_shutdown();
 }
 
@@ -1066,6 +1069,7 @@ void youtube_report_watch(const char *video_id)
  * Titles and lists are not cached; they are always requested fresh. */
 #define THUMB_DIR "ux0:data/VitaTube/thumbs"
 #define THUMB_MAX_AGE (7 * 24 * 60 * 60)  /* creators do change thumbnails */
+#define THUMB_TMP_MAX_AGE (60 * 60)       /* left over from a crash */
 #define THUMB_MAX_FILES 1500              /* roughly 25 MB */
 
 static int is_image(const unsigned char *b, int bytes)
@@ -1112,26 +1116,34 @@ static void thumb_cache_write(const char *path, const void *buffer, int bytes)
     if (!ok) remove(temp);
 }
 
-/* Removes expired files, and everything if the folder still grew too large. */
-static void thumb_cache_prune(void)
+static int s_prune_thread = -1;
+static volatile int s_prune_cancel;
+
+/* Removes expired files, and everything if the folder still grew too large.
+ * The dates come with the directory listing: asking for each file by its name
+ * makes the console search the folder every time, half a minute for 800 files. */
+static int thumb_cache_prune(SceSize args, void *arg)
 {
-    mkdir("ux0:data/VitaTube", 0777);
-    mkdir(THUMB_DIR, 0777);
+    (void)args;
+    (void)arg;
     time_t now = time(NULL);
     unsigned int kept = 0, removed = 0;
 
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 2 && !s_prune_cancel; ++pass) {
         DIR *dir = opendir(THUMB_DIR);
-        if (!dir) return;
+        if (!dir) return 0;
         int remove_all = pass == 1;
         struct dirent *entry;
-        while ((entry = readdir(dir)) != NULL) {
+        while (!s_prune_cancel && (entry = readdir(dir)) != NULL) {
             char path[192];
-            struct stat info;
+            time_t modified;
             if (entry->d_name[0] == '.') continue;
             if (snprintf(path, sizeof(path), THUMB_DIR "/%s", entry->d_name) >= (int)sizeof(path)) continue;
-            if (remove_all || strstr(entry->d_name, ".tmp") ||
-                (stat(path, &info) == 0 && now - info.st_mtime > THUMB_MAX_AGE)) {
+            time_t age = sceRtcGetTime_t(&entry->d_stat.st_mtime, &modified) >= 0 ? now - modified : 0;
+            /* a fresh .tmp may be a thumbnail that is being saved right now */
+            int expired = strstr(entry->d_name, ".tmp") ? age > THUMB_TMP_MAX_AGE
+                                                        : remove_all || age > THUMB_MAX_AGE;
+            if (expired) {
                 if (remove(path) == 0) ++removed;
             } else {
                 ++kept;
@@ -1141,7 +1153,29 @@ static void thumb_cache_prune(void)
         if (kept <= THUMB_MAX_FILES) break;
         kept = 0;
     }
-    vt_log(VT_LOG_INFO, "[Thumbs] Cache: %u kept, %u removed", kept, removed);
+    vt_log(VT_LOG_INFO, "[Thumbs] Cache: %u kept, %u removed%s", kept, removed,
+           s_prune_cancel ? " (stopped early)" : "");
+    return 0;
+}
+
+/* In the background and behind everything else: nothing waits for it. */
+static void thumb_cache_start_prune(void)
+{
+    mkdir("ux0:data/VitaTube", 0777);
+    mkdir(THUMB_DIR, 0777);
+    s_prune_cancel = 0;
+    s_prune_thread = sceKernelCreateThread("VitaTubeThumbPrune", thumb_cache_prune,
+                                           0x10000110, 32 * 1024, 0, 0, NULL);
+    if (s_prune_thread >= 0) sceKernelStartThread(s_prune_thread, 0, NULL);
+}
+
+static void thumb_cache_stop_prune(void)
+{
+    if (s_prune_thread < 0) return;
+    s_prune_cancel = 1;
+    sceKernelWaitThreadEnd(s_prune_thread, NULL, NULL);
+    sceKernelDeleteThread(s_prune_thread);
+    s_prune_thread = -1;
 }
 
 static int fetch_thumbnail(const YoutubeVideo *video, void *buffer,
