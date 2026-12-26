@@ -387,63 +387,113 @@ static unsigned int parse_duration_string(const char *str)
     return 0;
 }
 
+/* Length of a space at `p`: plain, no-break or narrow no-break. 0 if none. */
+static int space_length(const char *p)
+{
+    if (*p == ' ') return 1;
+    if (strncmp(p, "\xC2\xA0", 2) == 0) return 2;
+    if (strncmp(p, "\xE2\x80\xAF", 3) == 0) return 3;
+    return 0;
+}
+
+/* What the abbreviation or word after a number multiplies it with, in the
+ * languages of the interface. The longer of two similar words comes first. */
+static double number_unit(const char *p)
+{
+    static const struct { const char *word; double factor; } units[] = {
+        { "milliard", 1e9 }, { "mrd", 1e9 }, { "md", 1e9 }, { "bi", 1e9 },
+        { "\xD0\xBC\xD0\xBB\xD1\x80\xD0\xB4", 1e9 },                     /* млрд */
+        { "\xD0\xBC\xD0\xB8\xD0\xBB\xD0\xBB\xD0\xB8\xD0\xB0\xD1\x80\xD0\xB4", 1e9 }, /* миллиард */
+        { "mil m", 1e9 }, { "mil\xC2\xA0m", 1e9 },
+        { "mill", 1e6 }, { "mil", 1e3 }, { "min", 1 }, { "m", 1e6 },
+        { "\xD0\xBC\xD0\xBB\xD0\xBD", 1e6 },                             /* млн */
+        { "\xD0\xBC\xD0\xB8\xD0\xBB\xD0\xBB\xD0\xB8\xD0\xBE\xD0\xBD", 1e6 }, /* миллион */
+        { "tsd", 1e3 }, { "k", 1e3 },
+        { "\xD1\x82\xD1\x8B\xD1\x81", 1e3 },                             /* тыс */
+        { "\xE4\xB8\x87", 1e4 }, { "\xE5\x84\x84", 1e8 },                /* 万, 億 */
+    };
+    for (unsigned int i = 0; i < sizeof(units) / sizeof(units[0]); ++i) {
+        if (strncasecmp(p, units[i].word, strlen(units[i].word)) == 0) return units[i].factor;
+    }
+    return *p == 'B' ? 1e9 : 1;
+}
+
+/* The first number in the text: "418.014 Aufrufe", "3,2M views", "418 014 vues" */
 static unsigned long parse_views_string(const char *str)
 {
-    if (!str || !str[0]) return 0;
-
-    /* Buscar primer digito */
     const char *p = str;
-    while (*p && !isdigit((unsigned char)*p)) p++;
-    if (!*p) return 0;
+    while (p && *p && !isdigit((unsigned char)*p)) p++;
+    if (!p || !*p) return 0;
 
-    char clean[32];
-    size_t ci = 0;
-    int has_decimal_sep = 0;
-    const char *after_num = p;
-
-    for (const char *c = p; *c && ci + 1 < sizeof(clean); ++c) {
-        if (isdigit((unsigned char)*c)) {
-            clean[ci++] = *c;
-            after_num = c + 1;
-        } else if ((*c == '.' || *c == ',') && !has_decimal_sep) {
-            clean[ci++] = '.';
-            has_decimal_sep = 1;
-            after_num = c + 1;
-        } else {
-            after_num = c;
-            break;
-        }
-    }
-    clean[ci] = '\0';
-
-    /* Saltar espacios y espacio duro UTF-8 (\xC2\xA0) despues del numero */
-    while (*after_num == ' ' ||
-           ((unsigned char)after_num[0] == 0xC2 && (unsigned char)after_num[1] == 0xA0)) {
-        if ((unsigned char)after_num[0] == 0xC2) after_num += 2;
-        else after_num++;
-    }
-
-    double val = atof(clean);
-    if (strncasecmp(after_num, "mill", 4) == 0 || *after_num == 'M' ||
-        (*after_num == 'm' && strncasecmp(after_num, "mil", 3) != 0 && strncasecmp(after_num, "min", 3) != 0)) {
-        return (unsigned long)(val * 1000000.0);
-    }
-    if (strncasecmp(after_num, "mil", 3) == 0 || *after_num == 'K' || *after_num == 'k') {
-        return (unsigned long)(val * 1000.0);
-    }
-
-    /* Si son numeros enteros separados por comas o puntos (ej. "124,532 vistas") */
-    unsigned long raw_digits = 0;
-    for (const char *c = p; *c; ++c) {
-        if (isdigit((unsigned char)*c)) {
-            raw_digits = raw_digits * 10 + (unsigned long)(*c - '0');
-        } else if (*c == ',' || *c == '.') {
+    double all_digits = 0, fraction = 1;
+    int separated = 0;
+    for (;;) {
+        if (isdigit((unsigned char)*p)) {
+            all_digits = all_digits * 10 + (*p++ - '0');
+            if (separated) fraction *= 10;
             continue;
-        } else {
-            break;
         }
+        int space = space_length(p);
+        int separator = space ? space : (*p == '.' || *p == ',') ? 1 : 0;
+        if (!separator || !isdigit((unsigned char)p[separator])) break;
+        separated = !space;
+        fraction = 1;
+        p += separator;
     }
-    return raw_digits;
+    while (space_length(p)) p += space_length(p);
+
+    /* a separator is a decimal point only in front of a unit */
+    double unit = number_unit(p);
+    double value = unit > 1 ? all_digits / fraction * unit + 0.5 : all_digits;
+    return value < 4294967295.0 ? (unsigned long)value : 4294967295UL;
+}
+
+/* What a line under a video says, in the languages of the interface. Channel
+ * names can contain any of these words, so a number has to be there as well. */
+typedef enum { TEXT_OTHER, TEXT_VIEWS, TEXT_VIEWERS, TEXT_PUBLISHED } TextKind;
+
+static TextKind classify_text(const char *text)
+{
+    static const char *const viewers[] = {
+        "watching", "Zuschauer", "espectador", "usuarios", "assistindo", "spectateur",
+        "regardent", "spettator",
+        "\xD1\x80\xD0\xB8\xD1\x82\xD0\xB5\xD0\xBB",                      /* зрител- */
+        "\xE8\xA6\x96\xE8\x81\xB4\xE4\xB8\xAD",                          /* 視聴中 */
+    };
+    static const char *const views[] = {
+        "view", "Aufruf", "vista", "visualiza", "visualizza", "vue",
+        "\xD0\xBF\xD1\x80\xD0\xBE\xD1\x81\xD0\xBC\xD0\xBE\xD1\x82\xD1\x80", /* просмотр- */
+        "\xE5\x9B\x9E\xE8\xA6\x96\xE8\x81\xB4",                          /* 回視聴 */
+    };
+    /* "vor 2 Jahren": the number follows */
+    static const char *const before[] = {
+        "vor ", "Vor ", "hace ", "Hace ", "h\xC3\xA1 ", "H\xC3\xA1 ", "il y a ", "Il y a "
+    };
+    /* "2 years ago": the number comes first */
+    static const char *const after[] = {
+        " ago", " fa",
+        "\xD0\xBD\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xB4",                      /* назад */
+        "\xE5\x89\x8D",                                                  /* 前 */
+    };
+    const char *number = text ? strpbrk(text, "0123456789") : NULL;
+    if (!number) return TEXT_OTHER;
+
+    for (unsigned int i = 0; i < sizeof(before) / sizeof(before[0]); ++i) {
+        size_t length = strlen(before[i]);
+        if ((size_t)(number - text) >= length &&
+            strncmp(number - length, before[i], length) == 0) return TEXT_PUBLISHED;
+    }
+    for (unsigned int i = 0; i < sizeof(after) / sizeof(after[0]); ++i) {
+        const char *word = strstr(number, after[i]);
+        if (word && (word[strlen(after[i])] == '\0' || word[strlen(after[i])] == ' ')) return TEXT_PUBLISHED;
+    }
+    for (unsigned int i = 0; i < sizeof(viewers) / sizeof(viewers[0]); ++i) {
+        if (strstr(text, viewers[i])) return TEXT_VIEWERS;
+    }
+    for (unsigned int i = 0; i < sizeof(views) / sizeof(views[0]); ++i) {
+        if (strstr(number, views[i])) return TEXT_VIEWS;
+    }
+    return TEXT_OTHER;
 }
 
 static const char *extract_thumbnail_url(json_t *thumb_parent)
@@ -874,8 +924,7 @@ static void parse_web_video_renderer(json_t *vr, YoutubeVideo *videos,
             }
         }
     }
-    if (!is_live && !dur_str && views_str &&
-        (strstr(views_str, "watching") || strstr(views_str, "espectadores") || strstr(views_str, "usuarios"))) {
+    if (!is_live && !dur_str && classify_text(views_str) == TEXT_VIEWERS) {
         is_live = 1;
     }
 
@@ -1084,21 +1133,12 @@ static void parse_lockup_view_model(json_t *lvm, YoutubeVideo *videos,
                     const char *acc = json_string_value(json_object_get(part, "accessibilityLabel"));
                     const char *cand = (acc && acc[0]) ? acc : txt;
                     if (!cand || !cand[0]) continue;
-                    if (!published && (strstr(cand, "hace ") || strstr(cand, "Hace ") ||
-                                       strstr(cand, " ago") || strstr(cand, "semana") ||
-                                       strstr(cand, "mes") || strstr(cand, "dia") ||
-                                       strstr(cand, "d\xC3\xAD" "a") || strstr(cand, "a\xC3\xB1" "o") ||
-                                       strstr(cand, "hora") || strstr(cand, "minuto"))) {
-                        published = cand;
-                    } else if (!views_str && (strstr(cand, "vista") || strstr(cand, "view") ||
-                                              strstr(cand, "visualizaci") || strstr(cand, "espectador") ||
-                                              strstr(cand, "usuarios") || strstr(cand, "watching") ||
-                                              strstr(cand, "millon") ||
-                                              (txt && (strstr(txt, "M") || strstr(txt, "K") || strstr(txt, "mil"))))) {
-                        views_str = cand;
-                        if (strstr(cand, "espectador") || strstr(cand, "watching") || strstr(cand, "usuarios")) {
-                            is_live = 1;
-                        }
+                    TextKind kind = classify_text(cand);
+                    if (kind == TEXT_PUBLISHED) {
+                        if (!published) published = cand;
+                    } else if (kind == TEXT_VIEWS || kind == TEXT_VIEWERS) {
+                        if (!views_str) views_str = cand;
+                        if (kind == TEXT_VIEWERS) is_live = 1;
                     } else if (!channel && txt && txt[0]) {
                         channel = txt;
                     }
@@ -1268,7 +1308,6 @@ static void parse_tv_tile_renderer(json_t *tr, YoutubeVideo *videos,
                         const char *txt = extract_text_obj(json_object_get(lir, "text"));
                         if (txt && txt[strspn(txt, " ")] != '\0') {
                             /* names may contain any of the words below, but no number in front */
-                            int has_number = strpbrk(txt, "0123456789") != NULL;
                             int starts_with_number = isdigit((unsigned char)txt[0]);
                             if (strcmp(txt, "\xE2\x80\xA2") == 0 || strcmp(txt, "*") == 0 || strcmp(txt, "|") == 0) {
                                 continue;
@@ -1277,21 +1316,20 @@ static void parse_tv_tile_renderer(json_t *tr, YoutubeVideo *videos,
                                 is_live = 1;
                                 continue;
                             }
-                            if (!published && has_number &&
-                                (strncmp(txt, "vor ", 4) == 0 || strstr(txt, "hace ") ||
-                                 strstr(txt, "Hace ") || strstr(txt, " ago") ||
-                                 (starts_with_number &&
+                            TextKind kind = classify_text(txt);
+                            if (!published &&
+                                (kind == TEXT_PUBLISHED ||
+                                 (kind == TEXT_OTHER && starts_with_number &&
                                   (strstr(txt, "semana") || strstr(txt, "mes") || strstr(txt, "dia") ||
                                    strstr(txt, "d\xC3\xAD" "a") || strstr(txt, "a\xC3\xB1" "o") ||
                                    strstr(txt, "hora") || strstr(txt, "minuto"))))) {
                                 published = txt;
-                            } else if (!views_str && starts_with_number &&
-                                       (strstr(txt, "vista") || strstr(txt, "view") ||
-                                        strstr(txt, "visualizaci") || strstr(txt, "espectador") ||
-                                        strstr(txt, "usuarios") || strstr(txt, "watching") ||
-                                        strstr(txt, "mil ") || strstr(txt, "K") || strstr(txt, "M"))) {
+                            } else if (!views_str &&
+                                       (kind == TEXT_VIEWS || kind == TEXT_VIEWERS ||
+                                        (kind == TEXT_OTHER && starts_with_number &&
+                                         parse_views_string(txt) >= 1000))) {
                                 views_str = txt;
-                                if (strstr(txt, "espectador") || strstr(txt, "usuarios") || strstr(txt, "watching")) {
+                                if (kind == TEXT_VIEWERS) {
                                     is_live = 1;
                                 }
                             } else if (!channel) {
