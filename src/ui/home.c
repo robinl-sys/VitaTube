@@ -2895,7 +2895,7 @@ static void update_search_loading(void)
         clear_thumbnails(home_shorts_thumbnails);
         search_thumbnail_index = 0;
         search_worker_state = search_video_count > 0 ? 3 : (home_shorts_count > 0 ? 6 : 0);
-        status_message = i18n_str(STR_SEARCH_LOADING_THUMBS);
+        status_message = i18n_str(STR_RESULTS_READY);
         log_event("youtube_search videos=%u shorts=%u", search_video_count, home_shorts_count);
     }
 
@@ -3584,9 +3584,7 @@ static void open_search_dialog(void)
 
     /* Detener inmediatamente la descarga de resultados/miniaturas de una busqueda anterior */
     cancel_search_worker();
-    if (status_message &&
-        (strcmp(status_message, i18n_str(STR_SEARCH_LOADING_THUMBS)) == 0 ||
-         strcmp(status_message, i18n_str(STR_SEARCH_SEARCHING)) == 0)) {
+    if (status_message && strcmp(status_message, i18n_str(STR_SEARCH_SEARCHING)) == 0) {
         status_message = i18n_str(STR_SEARCH_TYPE_HINT);
     }
 
@@ -11141,17 +11139,11 @@ void home_draw(void)
     draw_battery();
 
     if (search_results_active && !keyboard_active && !search_worker_cancel &&
-        (search_kind == LIST_OF_SEARCH || search_worker_state == 1) &&
-        (search_worker_state == 1 || search_worker_state == 3 ||
-         search_worker_state == 4 || search_worker_state == 5 ||
-         search_worker_state == 6 || search_worker_state == 7 ||
-         search_worker_state == 8)) {
+        search_worker_state == 1) {
         vita2d_draw_rectangle(335, 235, 290, 70,
                               RGBA8(35, 38, 48, 235));
         draw_text(365, 278, RGBA8(245, 245, 248, 255), 0.76f,
-                  search_kind != LIST_OF_SEARCH ? i18n_str(STR_LOADING_WORD)
-                  : search_worker_state == 1
-                      ? i18n_str(STR_SEARCH_SEARCHING) : i18n_str(STR_SEARCH_LOADING_THUMBS));
+                  i18n_str(search_kind != LIST_OF_SEARCH ? STR_LOADING_WORD : STR_SEARCH_SEARCHING));
     }
 
     if (keyboard_active) {
